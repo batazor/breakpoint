@@ -86,8 +86,13 @@ Breakpoint is a simulation game that combines strategic gameplay elements with p
 
 ## Requirements
 
+### Development
 - Godot Engine 4.5 or later
 - Operating System: Windows, macOS, or Linux
+
+### Target Platforms
+- Windows, macOS, Linux (Desktop)
+- Android 5.0 (API 21) or later (Mobile)
 
 ## Installation
 
@@ -235,6 +240,41 @@ The project uses Godot's built-in build system. To export the game:
 2. Select your target platform
 3. Configure export settings
 4. Click "Export Project"
+
+#### Android Export
+
+The project includes an Android export preset (`export_presets.cfg`). To build for Android:
+
+**Prerequisites:**
+1. Install Android SDK via Android Studio or command line tools
+2. Install Godot Android export templates:
+   - In Godot, go to Editor → Manage Export Templates
+   - Download the templates for Godot 4.5
+3. Configure Android SDK path in Godot:
+   - Go to Editor → Editor Settings → Export → Android
+   - Set the Android SDK path
+
+**Building:**
+1. Open the project in Godot Engine 4.5+
+2. Go to Project → Export
+3. Select the "Android" preset
+4. (Optional) Configure signing:
+   - Generate a keystore file for release builds
+   - Set keystore path, user, and password in export settings
+5. Click "Export Project" or "Export PCK/Zip"
+6. The APK will be saved to `./exports/breakpoint.apk`
+
+**Features configured for Android:**
+- Target SDK: 34 (Android 14)
+- Minimum SDK: 21 (Android 5.0 Lollipop)
+- Architecture: ARM64-v8a (64-bit)
+- Immersive mode enabled for full-screen experience
+- Package name: `com.batazor.breakpoint`
+
+**Note:** For release builds, you'll need to:
+- Enable signing in the export preset
+- Create a keystore file for signing the APK
+- Configure the keystore details in the Android export settings
 
 ## Roadmap
 

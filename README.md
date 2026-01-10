@@ -184,6 +184,9 @@ godot --headless --script scripts/tests/test_territory_overlay.gd
 
 # Run River Generation tests
 godot --headless --script scripts/tests/river_generation_test.gd
+
+# Run Android Export Configuration tests
+godot --headless --script scripts/tests/test_android_export.gd
 ```
 
 Tests are automatically run via GitHub Actions on push and pull requests.

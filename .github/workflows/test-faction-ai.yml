@@ -123,6 +123,25 @@ jobs:
             exit $exit_code
           fi
       
+      - name: Run Android Export Tests
+        run: |
+          cd ${{ github.workspace }}
+          godot --headless --script scripts/tests/test_android_export.gd 2>&1 | tee android_export_test.log
+          exit_code=${PIPESTATUS[0]}
+          
+          cat android_export_test.log
+          
+          if grep -q "✅ All tests passed!" android_export_test.log; then
+            echo "Android export tests passed"
+            exit 0
+          elif grep -q "tests failed" android_export_test.log; then
+            echo "Android export tests failed"
+            exit 1
+          else
+            echo "Android export test execution may have had issues"
+            exit $exit_code
+          fi
+      
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -134,5 +153,6 @@ jobs:
             territory_overlay_test.log
             npc_inventory_test.log
             quest_manager_test.log
+            android_export_test.log
             import.log
           retention-days: 7

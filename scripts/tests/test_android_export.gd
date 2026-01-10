@@ -5,10 +5,19 @@ extends SceneTree
 
 var failures: int = 0
 var tests_run: int = 0
+var config: ConfigFile = null
 
 
 func _initialize() -> void:
 	print("=== Starting Android Export Configuration Tests ===\n")
+	
+	# Load config file once
+	config = ConfigFile.new()
+	var err := config.load("res://export_presets.cfg")
+	if err != OK:
+		push_error("Failed to load export_presets.cfg")
+		quit(1)
+		return
 	
 	# Test groups
 	_test_export_presets_exists()
@@ -42,15 +51,6 @@ func _test_export_presets_exists() -> void:
 func _test_android_preset_configuration() -> void:
 	print("--- Testing Android Preset Configuration ---")
 	
-	var config := ConfigFile.new()
-	var err := config.load("res://export_presets.cfg")
-	
-	_assert(err == OK,
-		"export_presets.cfg should be loadable")
-	
-	if err != OK:
-		return
-	
 	# Test preset exists
 	_assert(config.has_section("preset.0"),
 		"export_presets.cfg should have [preset.0] section")
@@ -71,12 +71,6 @@ func _test_android_preset_configuration() -> void:
 
 func _test_android_sdk_settings() -> void:
 	print("--- Testing Android SDK Settings ---")
-	
-	var config := ConfigFile.new()
-	var err := config.load("res://export_presets.cfg")
-	
-	if err != OK:
-		return
 	
 	# Test SDK versions
 	var min_sdk := config.get_value("preset.0.options", "gradle_build/min_sdk", 0)
@@ -99,19 +93,13 @@ func _test_android_sdk_settings() -> void:
 func _test_android_architecture_settings() -> void:
 	print("--- Testing Android Architecture Settings ---")
 	
-	var config := ConfigFile.new()
-	var err := config.load("res://export_presets.cfg")
-	
-	if err != OK:
-		return
-	
-	# Test architectures
+	# Test architectures - ARM64-v8a is required by Google Play
 	_assert(config.get_value("preset.0.options", "architectures/arm64-v8a", false) == true,
 		"ARM64-v8a architecture should be enabled")
 	
-	# 32-bit architectures should be disabled (Google Play requirement)
+	# Other architectures are disabled by default
 	_assert(config.get_value("preset.0.options", "architectures/armeabi-v7a", true) == false,
-		"ARMv7 architecture should be disabled")
+		"ARMv7 (32-bit) architecture should be disabled")
 	
 	_assert(config.get_value("preset.0.options", "architectures/x86", true) == false,
 		"x86 architecture should be disabled")
@@ -122,12 +110,6 @@ func _test_android_architecture_settings() -> void:
 
 func _test_android_screen_settings() -> void:
 	print("--- Testing Android Screen Settings ---")
-	
-	var config := ConfigFile.new()
-	var err := config.load("res://export_presets.cfg")
-	
-	if err != OK:
-		return
 	
 	# Test screen support for different sizes
 	_assert(config.get_value("preset.0.options", "screen/support_small", false) == true,
@@ -149,12 +131,6 @@ func _test_android_screen_settings() -> void:
 
 func _test_android_package_settings() -> void:
 	print("--- Testing Android Package Settings ---")
-	
-	var config := ConfigFile.new()
-	var err := config.load("res://export_presets.cfg")
-	
-	if err != OK:
-		return
 	
 	# Test package identifiers
 	var package_name := config.get_value("preset.0.options", "package/unique_name", "")

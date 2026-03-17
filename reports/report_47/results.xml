@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-03-17" name="report_47" tests="3" failures="0" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="faction_manager_test" package="tests/unit" timestamp="2026-03-17T16:03:41" hostname="localhost" tests="3" failures="0" errors="0" skipped="0" flaky="0" time="0.118">
+		<testcase name="test_reset_builds_named_factions_with_default_relation" classname="faction_manager_test" time="0.033">
+		</testcase>
+		<testcase name="test_storage_and_trade_flags_are_managed_per_faction" classname="faction_manager_test" time="0.018">
+		</testcase>
+		<testcase name="test_relation_changes_are_symmetric_and_clamped" classname="faction_manager_test" time="0.016">
+		</testcase>
+	</testsuite>
+</testsuites>

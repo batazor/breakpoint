@@ -1,0 +1,65 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/unit.gd" id="1_unit"]
+[ext_resource type="Script" path="res://addons/beehave/nodes/beehave_tree.gd" id="2_tree"]
+[ext_resource type="Script" path="res://addons/beehave/nodes/composites/selector.gd" id="3_selector"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_tick_health.gd" id="4_tick_health"]
+[ext_resource type="Script" path="res://addons/beehave/nodes/composites/sequence.gd" id="5_sequence"]
+[ext_resource type="Script" path="res://scripts/behaviors/condition_has_inventory.gd" id="6_has_inv"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_set_target_to_tent.gd" id="7_set_tent"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_move_to_target.gd" id="8_move"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_deposit_at_tent.gd" id="9_deposit"]
+[ext_resource type="Script" path="res://addons/beehave/nodes/composites/sequence.gd" id="10_sequence2"]
+[ext_resource type="Script" path="res://scripts/behaviors/condition_tent_has_space.gd" id="11_tent_space"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_find_nearest_resource.gd" id="12_find_res"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_move_to_target.gd" id="13_move2"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_gather_resource.gd" id="14_gather"]
+[ext_resource type="Script" path="res://scripts/behaviors/action_idle.gd" id="15_idle"]
+
+[node name="Unit" type="Node2D"]
+z_index = 7
+script = ExtResource("1_unit")
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+
+[node name="BeehaveTree" type="Node" parent="."]
+script = ExtResource("2_tree")
+
+[node name="Selector" type="Node" parent="BeehaveTree"]
+script = ExtResource("3_selector")
+
+[node name="ActionTickHealth" type="Node" parent="BeehaveTree/Selector"]
+script = ExtResource("4_tick_health")
+
+[node name="SequenceDeposit" type="Node" parent="BeehaveTree/Selector"]
+script = ExtResource("5_sequence")
+
+[node name="ConditionHasInventory" type="Node" parent="BeehaveTree/Selector/SequenceDeposit"]
+script = ExtResource("6_has_inv")
+
+[node name="ActionSetTargetToTent" type="Node" parent="BeehaveTree/Selector/SequenceDeposit"]
+script = ExtResource("7_set_tent")
+
+[node name="ActionMoveToTarget" type="Node" parent="BeehaveTree/Selector/SequenceDeposit"]
+script = ExtResource("8_move")
+
+[node name="ActionDepositAtTent" type="Node" parent="BeehaveTree/Selector/SequenceDeposit"]
+script = ExtResource("9_deposit")
+
+[node name="SequenceGather" type="Node" parent="BeehaveTree/Selector"]
+script = ExtResource("10_sequence2")
+
+[node name="ConditionTentHasSpace" type="Node" parent="BeehaveTree/Selector/SequenceGather"]
+script = ExtResource("11_tent_space")
+
+[node name="ActionFindNearestResource" type="Node" parent="BeehaveTree/Selector/SequenceGather"]
+script = ExtResource("12_find_res")
+
+[node name="ActionMoveToGatherTarget" type="Node" parent="BeehaveTree/Selector/SequenceGather"]
+script = ExtResource("13_move2")
+
+[node name="ActionGatherResource" type="Node" parent="BeehaveTree/Selector/SequenceGather"]
+script = ExtResource("14_gather")
+
+[node name="ActionIdle" type="Node" parent="BeehaveTree/Selector"]
+script = ExtResource("15_idle")

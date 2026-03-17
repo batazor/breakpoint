@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-03-17" name="report_48" tests="18" failures="0" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="world_scene_runner_test" package="tests/integration" timestamp="2026-03-17T16:03:41" hostname="localhost" tests="18" failures="0" errors="0" skipped="0" flaky="0" time="40.110">
+		<testcase name="test_world_scene_bootstraps_runtime_nodes_and_units" classname="world_scene_runner_test" time="2.436">
+		</testcase>
+		<testcase name="test_mission_offer_can_be_accepted_and_completed_through_storage_progress" classname="world_scene_runner_test" time="2.155">
+		</testcase>
+		<testcase name="test_clicking_npc_opens_npc_card_with_personal_data" classname="world_scene_runner_test" time="2.031">
+		</testcase>
+		<testcase name="test_left_click_moves_selected_unit_and_right_click_opens_build_prompt" classname="world_scene_runner_test" time="2.016">
+		</testcase>
+		<testcase name="test_right_click_on_other_tent_opens_diplomacy_prompt" classname="world_scene_runner_test" time="1.906">
+		</testcase>
+		<testcase name="test_diplomatic_gift_and_envoy_update_relation_state" classname="world_scene_runner_test" time="2.205">
+		</testcase>
+		<testcase name="test_empire_diplomacy_turn_generates_offer_when_idle" classname="world_scene_runner_test" time="2.180">
+		</testcase>
+		<testcase name="test_empire_diplomacy_turn_sends_food_aid_when_relations_are_friendly" classname="world_scene_runner_test" time="3.114">
+		</testcase>
+		<testcase name="test_other_colony_builds_imperial_building_when_stockpile_ready" classname="world_scene_runner_test" time="2.385">
+		</testcase>
+		<testcase name="test_sheep_respawn_stops_at_map_cap" classname="world_scene_runner_test" time="2.455">
+		</testcase>
+		<testcase name="test_sheep_avoid_campfire_radius" classname="world_scene_runner_test" time="2.835">
+		</testcase>
+		<testcase name="test_ducks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="2.135">
+		</testcase>
+		<testcase name="test_water_rocks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="2.054">
+		</testcase>
+		<testcase name="test_clouds_spawn_on_edge_water_cells" classname="world_scene_runner_test" time="1.870">
+		</testcase>
+		<testcase name="test_tent_overhang_pixel_maps_back_to_building_tile" classname="world_scene_runner_test" time="1.835">
+		</testcase>
+		<testcase name="test_resource_overhang_pixel_maps_back_to_owning_resource_tile" classname="world_scene_runner_test" time="2.306">
+		</testcase>
+		<testcase name="test_resource_hit_detection_handles_far_vertical_overhang" classname="world_scene_runner_test" time="2.150">
+		</testcase>
+		<testcase name="test_hover_overlay_uses_resource_origin_for_positioning" classname="world_scene_runner_test" time="1.786">
+		</testcase>
+	</testsuite>
+</testsuites>

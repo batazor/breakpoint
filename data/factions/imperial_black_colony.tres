@@ -1,0 +1,51 @@
+[gd_resource type="Resource" script_class="FactionPresetData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/faction_preset.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+preset_id = &"imperial_black"
+display_role = "Черная империя"
+build_interval_seconds = 75.0
+build_search_radius = 8
+max_buildings = 7
+build_plan = [{
+"building_type": 3,
+"wood": 8,
+"stone": 0,
+"limit": 1
+}, {
+"building_type": 4,
+"wood": 9,
+"stone": 0,
+"limit": 1
+}, {
+"building_type": 5,
+"wood": 10,
+"stone": 2,
+"limit": 1
+}, {
+"building_type": 8,
+"wood": 12,
+"stone": 8,
+"limit": 1
+}, {
+"building_type": 6,
+"wood": 14,
+"stone": 6,
+"limit": 1
+}, {
+"building_type": 7,
+"wood": 18,
+"stone": 12,
+"limit": 1
+}]
+diplomacy_interval_seconds = 95.0
+can_offer_quests = true
+quest_offer_min_relation = 50
+can_send_aid = true
+aid_min_relation = 80
+aid_player_food_threshold = 6
+aid_min_own_food = 12
+aid_food_amount = 4
+embargo_below_relation = 20

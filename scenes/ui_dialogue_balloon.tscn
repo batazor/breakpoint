@@ -1,0 +1,295 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui_dialogue_balloon.gd" id="1_balloon_script"]
+[ext_resource type="PackedScene" path="res://addons/dialogue_manager/dialogue_label.tscn" id="2_dialogue_label"]
+[ext_resource type="Script" path="res://addons/dialogue_manager/dialogue_responses_menu.gd" id="3_responses_menu"]
+[ext_resource type="Texture2D" path="res://assets/ui/UI Elements/Papers/RegularPaper.png" id="4_paper"]
+[ext_resource type="Texture2D" path="res://assets/ui/UI Elements/Banners/Banner.png" id="5_banner"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.92, 0.86, 0.72, 0.98)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.47, 0.31, 0.16, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+shadow_color = Color(0, 0, 0, 0.18)
+shadow_size = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_response_normal"]
+bg_color = Color(0.96, 0.91, 0.78, 0.98)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.52, 0.38, 0.2, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_response_hover"]
+bg_color = Color(0.98, 0.95, 0.84, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.72, 0.49, 0.17, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_response_focus"]
+bg_color = Color(0.98, 0.95, 0.84, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.19, 0.39, 0.67, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_response_disabled"]
+bg_color = Color(0.77, 0.73, 0.66, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.45, 0.41, 0.35, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="Theme" id="Theme_balloon"]
+default_font_size = 18
+Button/colors/font_color = Color(0.24, 0.15, 0.08, 1)
+Button/colors/font_focus_color = Color(0.24, 0.15, 0.08, 1)
+Button/colors/font_hover_color = Color(0.24, 0.15, 0.08, 1)
+Button/colors/font_pressed_color = Color(0.24, 0.15, 0.08, 1)
+Button/colors/font_disabled_color = Color(0.34, 0.31, 0.28, 1)
+Button/constants/h_separation = 8
+Button/constants/icon_max_width = 0
+Button/styles/normal = SubResource("StyleBoxFlat_response_normal")
+Button/styles/hover = SubResource("StyleBoxFlat_response_hover")
+Button/styles/focus = SubResource("StyleBoxFlat_response_focus")
+Button/styles/pressed = SubResource("StyleBoxFlat_response_hover")
+Button/styles/disabled = SubResource("StyleBoxFlat_response_disabled")
+PanelContainer/styles/panel = SubResource("StyleBoxFlat_panel")
+
+[sub_resource type="Animation" id="Animation_progress_reset"]
+length = 0.001
+tracks/0/type = "bezier"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Progress:position:y")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"handle_modes": PackedInt32Array(0),
+"points": PackedFloat32Array(0, -0.25, 0, 0.25, 0),
+"times": PackedFloat32Array(0)
+}
+
+[sub_resource type="Animation" id="Animation_progress_loop"]
+resource_name = "progress"
+loop_mode = 1
+step = 0.1
+tracks/0/type = "bezier"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Progress:position:y")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"handle_modes": PackedInt32Array(0, 0, 0, 0, 0),
+"points": PackedFloat32Array(0, -0.25, 0, 0.25, 0, 0, -0.25, 0, 0.2, -0.0157438, -4, -0.2, 0.0112069, 0.25, 0, -4, -0.25, 0, 0.25, 0, 0, -0.2, 0.00299701, 0.25, 0),
+"times": PackedFloat32Array(0, 0.1, 0.5, 0.6, 1)
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_progress"]
+_data = {
+&"RESET": SubResource("Animation_progress_reset"),
+&"progress": SubResource("Animation_progress_loop")
+}
+
+[node name="DialogueBalloon" type="CanvasLayer"]
+layer = 120
+script = ExtResource("1_balloon_script")
+
+[node name="Balloon" type="Control" parent="."]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = SubResource("Theme_balloon")
+
+[node name="SafeArea" type="MarginContainer" parent="Balloon"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 40.0
+offset_top = 40.0
+offset_right = -40.0
+offset_bottom = -40.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 0
+
+[node name="PanelAnchor" type="Control" parent="Balloon/SafeArea"]
+layout_mode = 2
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -280.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="Panel" type="PanelContainer" parent="Balloon/SafeArea/PanelAnchor"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -420.0
+offset_top = -110.0
+offset_right = 420.0
+offset_bottom = 110.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+
+[node name="Paper" type="TextureRect" parent="Balloon/SafeArea/PanelAnchor/Panel"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("4_paper")
+expand_mode = 1
+stretch_mode = 5
+self_modulate = Color(1, 1, 1, 0.24)
+
+[node name="ContentMargin" type="MarginContainer" parent="Balloon/SafeArea/PanelAnchor/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 22
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 22
+
+[node name="Content" type="VBoxContainer" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Header" type="TextureRect" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content"]
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+texture = ExtResource("5_banner")
+expand_mode = 1
+stretch_mode = 5
+self_modulate = Color(1, 1, 1, 0.88)
+
+[node name="CharacterLabel" type="RichTextLabel" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = 8.0
+offset_right = -18.0
+offset_bottom = -8.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+theme_override_colors/default_color = Color(0.25, 0.14, 0.07, 1)
+theme_override_font_sizes/normal_font_size = 21
+text = "Поселенец"
+
+[node name="BodyRow" type="HBoxContainer" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="DialogueLabel" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/BodyRow" instance=ExtResource("2_dialogue_label")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_colors/default_color = Color(0.22, 0.14, 0.08, 1)
+theme_override_font_sizes/normal_font_size = 20
+text = "Диалог..."
+
+[node name="ProgressBox" type="Control" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/BodyRow"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_vertical = 8
+
+[node name="Progress" type="Polygon2D" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/BodyRow/ProgressBox"]
+unique_name_in_owner = true
+position = Vector2(2, 6)
+color = Color(0.45, 0.28, 0.08, 1)
+polygon = PackedVector2Array(0, 0, 10, 10, 20, 0)
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/BodyRow/ProgressBox"]
+libraries = {
+&"": SubResource("AnimationLibrary_progress")
+}
+autoplay = "progress"
+
+[node name="ResponsesMenu" type="VBoxContainer" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content" node_paths=PackedStringArray("response_template")]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+theme_override_constants/separation = 10
+script = ExtResource("3_responses_menu")
+response_template = NodePath("ResponseExample")
+
+[node name="ResponseExample" type="Button" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/ResponsesMenu"]
+visible = false
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "Вариант ответа"
+
+[node name="Footer" type="HBoxContainer" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content"]
+layout_mode = 2
+alignment = 2
+
+[node name="ActionButton" type="Button" parent="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/Footer"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(180, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Далее"
+
+[node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
+unique_name_in_owner = true
+
+[connection signal="gui_input" from="Balloon" to="." method="_on_balloon_gui_input"]
+[connection signal="response_selected" from="Balloon/SafeArea/PanelAnchor/Panel/ContentMargin/Content/ResponsesMenu" to="." method="_on_responses_menu_response_selected"]

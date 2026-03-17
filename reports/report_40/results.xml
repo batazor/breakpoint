@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-03-17" name="report_40" tests="11" failures="0" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="world_scene_runner_test" package="tests/integration" timestamp="2026-03-17T14:59:52" hostname="localhost" tests="11" failures="0" errors="0" skipped="0" flaky="0" time="83.370">
+		<testcase name="test_world_scene_bootstraps_runtime_nodes_and_units" classname="world_scene_runner_test" time="9.597">
+		</testcase>
+		<testcase name="test_mission_offer_can_be_accepted_and_completed_through_storage_progress" classname="world_scene_runner_test" time="10.881">
+		</testcase>
+		<testcase name="test_sheep_respawn_stops_at_map_cap" classname="world_scene_runner_test" time="6.483">
+		</testcase>
+		<testcase name="test_sheep_avoid_campfire_radius" classname="world_scene_runner_test" time="12.122">
+		</testcase>
+		<testcase name="test_ducks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="5.931">
+		</testcase>
+		<testcase name="test_water_rocks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="4.874">
+		</testcase>
+		<testcase name="test_clouds_spawn_on_edge_water_cells" classname="world_scene_runner_test" time="5.455">
+		</testcase>
+		<testcase name="test_tent_overhang_pixel_maps_back_to_building_tile" classname="world_scene_runner_test" time="5.513">
+		</testcase>
+		<testcase name="test_resource_overhang_pixel_maps_back_to_owning_resource_tile" classname="world_scene_runner_test" time="6.257">
+		</testcase>
+		<testcase name="test_resource_hit_detection_handles_far_vertical_overhang" classname="world_scene_runner_test" time="6.795">
+		</testcase>
+		<testcase name="test_hover_overlay_uses_resource_origin_for_positioning" classname="world_scene_runner_test" time="9.234">
+		</testcase>
+	</testsuite>
+</testsuites>

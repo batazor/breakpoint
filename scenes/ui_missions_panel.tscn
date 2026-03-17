@@ -1,0 +1,106 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui_missions_panel.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/ui/UI Elements/Banners/Banner.png" id="2_banner"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.92, 0.86, 0.72, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.47, 0.31, 0.16, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+shadow_color = Color(0, 0, 0, 0.18)
+shadow_size = 8
+
+[node name="MissionsPanel" type="Control"]
+texture_filter = 1
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 3
+anchors_preset = 1
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 18.0
+offset_top = 72.0
+offset_right = 378.0
+offset_bottom = 292.0
+grow_horizontal = 0
+grow_vertical = 0
+script = ExtResource("1_script")
+
+[node name="Panel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Margin" type="MarginContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="Content" type="VBoxContainer" parent="Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="TextureRect" parent="Panel/Margin/Content"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+texture = ExtResource("2_banner")
+expand_mode = 1
+stretch_mode = 5
+self_modulate = Color(1, 1, 1, 0.88)
+
+[node name="HeaderLabel" type="Label" parent="Panel/Margin/Content/Header"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = 5.0
+offset_right = -18.0
+offset_bottom = -5.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.25, 0.14, 0.07, 1)
+theme_override_font_sizes/font_size = 20
+text = "Цели"
+
+[node name="SummaryLabel" type="Label" parent="Panel/Margin/Content"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_colors/font_color = Color(0.31, 0.2, 0.1, 1)
+theme_override_font_sizes/font_size = 15
+text = "Долгосрочные цели лагеря"
+
+[node name="PendingLabel" type="RichTextLabel" parent="Panel/Margin/Content"]
+visible = false
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+theme_override_colors/default_color = Color(0.25, 0.14, 0.07, 1)
+theme_override_font_sizes/normal_font_size = 15
+text = ""
+
+[node name="MissionList" type="VBoxContainer" parent="Panel/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DebuffLabel" type="Label" parent="Panel/Margin/Content"]
+visible = false
+layout_mode = 2
+autowrap_mode = 3
+theme_override_colors/font_color = Color(0.55, 0.16, 0.12, 1)
+theme_override_font_sizes/font_size = 14
+text = ""

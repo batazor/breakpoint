@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-03-17" name="report_57" tests="20" failures="13" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="world_scene_runner_test" package="tests/integration" timestamp="2026-03-17T17:05:17" hostname="localhost" tests="20" failures="13" errors="0" skipped="0" flaky="0" time="336.495">
+		<testcase name="test_world_scene_bootstraps_runtime_nodes_and_units" classname="world_scene_runner_test" time="26.773">
+		</testcase>
+		<testcase name="test_empire_island_reveals_late_and_spawns_the_other_colony" classname="world_scene_runner_test" time="13.818">
+		</testcase>
+		<testcase name="test_mission_offer_can_be_accepted_and_completed_through_storage_progress" classname="world_scene_runner_test" time="16.809">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:74" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_clicking_npc_opens_npc_card_with_personal_data" classname="world_scene_runner_test" time="14.044">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:102" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:103" type="FAILURE">
+<![CDATA[
+Expecting:
+ <Node2D>
+ but was
+ '<null>'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_left_click_moves_selected_unit_and_right_click_opens_build_prompt" classname="world_scene_runner_test" time="13.669">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:133" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_right_click_on_other_tent_opens_diplomacy_prompt" classname="world_scene_runner_test" time="15.778">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:148" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:149" type="FAILURE">
+<![CDATA[
+Expecting:
+ 'diplomacy'
+ but was
+ '<empty>'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:150" type="FAILURE">
+<![CDATA[
+Expecting:
+ '1'
+ but was
+ '-1'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_diplomatic_gift_and_envoy_update_relation_state" classname="world_scene_runner_test" time="16.817">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:164" type="FAILURE">
+<![CDATA[
+Expecting:
+ '0'
+ but was
+ '10'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_empire_diplomacy_turn_generates_offer_when_idle" classname="world_scene_runner_test" time="13.894">
+		</testcase>
+		<testcase name="test_empire_diplomacy_turn_sends_food_aid_when_relations_are_friendly" classname="world_scene_runner_test" time="11.358">
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:198" type="FAILURE">
+<![CDATA[
+Expecting:
+ 'aid'
+ but was
+ 'quest'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:199" type="FAILURE">
+<![CDATA[
+Expecting:
+ '14'
+ but was
+ '10'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:200" type="FAILURE">
+<![CDATA[
+Expecting:
+ '20'
+ but was
+ '24'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:201" type="FAILURE">
+<![CDATA[
+Expecting:
+ '84'
+ but was
+ '80'
+]]>
+			</failure>
+			<failure message="FAILED: res://tests/integration/world_scene_runner_test.gd:202" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+]]>
+			</failure>
+		</testcase>
+		<testcase name="test_campfire_approval_rewards_influence_and_closed_offer_does_not_reopen" classname="world_scene_runner_test" time="13.490">
+		</testcase>
+		<testcase name="test_other_colony_builds_imperial_building_when_stockpile_ready" classname="world_scene_runner_test" time="14.059">
+		</testcase>
+		<testcase name="test_sheep_respawn_stops_at_map_cap" classname="world_scene_runner_test" time="15.854">
+		</testcase>
+		<testcase name="test_sheep_avoid_campfire_radius" classname="world_scene_runner_test" time="24.048">
+		</testcase>
+		<testcase name="test_ducks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="22.132">
+		</testcase>
+		<testcase name="test_water_rocks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="18.398">
+		</testcase>
+		<testcase name="test_clouds_spawn_on_edge_water_cells" classname="world_scene_runner_test" time="19.346">
+		</testcase>
+		<testcase name="test_tent_overhang_pixel_maps_back_to_building_tile" classname="world_scene_runner_test" time="16.065">
+		</testcase>
+		<testcase name="test_resource_overhang_pixel_maps_back_to_owning_resource_tile" classname="world_scene_runner_test" time="16.032">
+		</testcase>
+		<testcase name="test_resource_hit_detection_handles_far_vertical_overhang" classname="world_scene_runner_test" time="14.596">
+		</testcase>
+		<testcase name="test_hover_overlay_uses_resource_origin_for_positioning" classname="world_scene_runner_test" time="17.647">
+		</testcase>
+	</testsuite>
+</testsuites>

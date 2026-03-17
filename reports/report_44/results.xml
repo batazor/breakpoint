@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-03-17" name="report_44" tests="15" failures="0" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="world_scene_runner_test" package="tests/integration" timestamp="2026-03-17T15:47:49" hostname="localhost" tests="15" failures="0" errors="0" skipped="0" flaky="0" time="70.543">
+		<testcase name="test_world_scene_bootstraps_runtime_nodes_and_units" classname="world_scene_runner_test" time="4.129">
+		</testcase>
+		<testcase name="test_mission_offer_can_be_accepted_and_completed_through_storage_progress" classname="world_scene_runner_test" time="3.723">
+		</testcase>
+		<testcase name="test_clicking_npc_opens_npc_card_with_personal_data" classname="world_scene_runner_test" time="3.400">
+		</testcase>
+		<testcase name="test_left_click_moves_selected_unit_and_right_click_opens_build_prompt" classname="world_scene_runner_test" time="4.001">
+		</testcase>
+		<testcase name="test_right_click_on_other_tent_opens_diplomacy_prompt" classname="world_scene_runner_test" time="3.269">
+		</testcase>
+		<testcase name="test_diplomatic_gift_and_envoy_update_relation_state" classname="world_scene_runner_test" time="4.294">
+		</testcase>
+		<testcase name="test_sheep_respawn_stops_at_map_cap" classname="world_scene_runner_test" time="4.568">
+		</testcase>
+		<testcase name="test_sheep_avoid_campfire_radius" classname="world_scene_runner_test" time="8.868">
+		</testcase>
+		<testcase name="test_ducks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="4.033">
+		</testcase>
+		<testcase name="test_water_rocks_spawn_only_on_water_cells" classname="world_scene_runner_test" time="4.838">
+		</testcase>
+		<testcase name="test_clouds_spawn_on_edge_water_cells" classname="world_scene_runner_test" time="6.023">
+		</testcase>
+		<testcase name="test_tent_overhang_pixel_maps_back_to_building_tile" classname="world_scene_runner_test" time="4.451">
+		</testcase>
+		<testcase name="test_resource_overhang_pixel_maps_back_to_owning_resource_tile" classname="world_scene_runner_test" time="5.149">
+		</testcase>
+		<testcase name="test_resource_hit_detection_handles_far_vertical_overhang" classname="world_scene_runner_test" time="4.917">
+		</testcase>
+		<testcase name="test_hover_overlay_uses_resource_origin_for_positioning" classname="world_scene_runner_test" time="4.651">
+		</testcase>
+	</testsuite>
+</testsuites>

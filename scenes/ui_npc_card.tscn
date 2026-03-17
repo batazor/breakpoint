@@ -1,0 +1,167 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui_npc_card.gd" id="1_script"]
+
+[node name="NPCCard" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+script = ExtResource("1_script")
+
+[node name="Panel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_left = 1.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 0.0
+offset_left = -392.0
+offset_top = 24.0
+offset_right = -24.0
+offset_bottom = 484.0
+grow_horizontal = 0
+
+[node name="Margin" type="MarginContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 18
+
+[node name="Content" type="VBoxContainer" parent="Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Header" type="HBoxContainer" parent="Panel/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="PortraitFrame" type="PanelContainer" parent="Panel/Margin/Content/Header"]
+layout_mode = 2
+custom_minimum_size = Vector2(108, 108)
+
+[node name="Portrait" type="TextureRect" parent="Panel/Margin/Content/Header/PortraitFrame"]
+layout_mode = 2
+custom_minimum_size = Vector2(108, 108)
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Identity" type="VBoxContainer" parent="Panel/Margin/Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="TopRow" type="HBoxContainer" parent="Panel/Margin/Content/Header/Identity"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="Panel/Margin/Content/Header/Identity/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 28
+text = "Поселенец"
+
+[node name="CloseButton" type="Button" parent="Panel/Margin/Content/Header/Identity/TopRow"]
+layout_mode = 2
+text = "X"
+
+[node name="Description" type="Label" parent="Panel/Margin/Content/Header/Identity"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+text = "Краткое описание"
+
+[node name="Traits" type="HFlowContainer" parent="Panel/Margin/Content/Header/Identity"]
+layout_mode = 2
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
+
+[node name="Stats" type="GridContainer" parent="Panel/Margin/Content"]
+layout_mode = 2
+columns = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 10
+
+[node name="HealthTitle" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+text = "HP"
+
+[node name="HealthRow" type="HBoxContainer" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HealthBar" type="ProgressBar" parent="Panel/Margin/Content/Stats/HealthRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 100.0
+value = 100.0
+show_percentage = false
+
+[node name="HealthLabel" type="Label" parent="Panel/Margin/Content/Stats/HealthRow"]
+layout_mode = 2
+text = "100/100"
+
+[node name="StateTitle" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+text = "Состояние"
+
+[node name="StateValue" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+autowrap_mode = 3
+text = "Ожидает приказа"
+
+[node name="DialogueTitle" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+text = "Ветка"
+
+[node name="DialogueValue" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+text = "greeting"
+
+[node name="InventoryTitle" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+text = "В инвентаре"
+
+[node name="InventoryValue" type="Label" parent="Panel/Margin/Content/Stats"]
+layout_mode = 2
+autowrap_mode = 3
+text = "Пусто"
+
+[node name="Tools" type="VBoxContainer" parent="Panel/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Panel/Margin/Content/Tools"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Инструменты"
+
+[node name="Hint" type="Label" parent="Panel/Margin/Content/Tools"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Клик по слоту = выбрать или снять инструмент"
+
+[node name="Slots" type="HBoxContainer" parent="Panel/Margin/Content/Tools"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Actions" type="HBoxContainer" parent="Panel/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TalkButton" type="Button" parent="Panel/Margin/Content/Actions"]
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(0, 42)
+text = "Поговорить"
+
+[node name="OrderButton" type="Button" parent="Panel/Margin/Content/Actions"]
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(0, 42)
+text = "Дать приказ"
+
+[node name="EquipmentMenu" type="PopupMenu" parent="."]

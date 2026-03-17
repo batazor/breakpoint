@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="FactionPresetData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/faction_preset.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+preset_id = &"player_colony"
+display_role = "Экспедиционная колония"
+build_interval_seconds = 0.0
+build_search_radius = 0
+max_buildings = 0
+build_plan = []
+diplomacy_interval_seconds = 0.0
+can_offer_quests = false
+quest_offer_min_relation = 50
+can_send_aid = false
+aid_min_relation = 80
+aid_player_food_threshold = 6
+aid_min_own_food = 12
+aid_food_amount = 4
+embargo_below_relation = 20

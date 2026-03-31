@@ -1,0 +1,52 @@
+(
+    settler: (
+        hp: 100,
+        move_speed: 72.0,
+        vision_radius: 192.0,
+        vision_fov_deg: 95.0,
+    ),
+    duck: (
+        hp: 35,
+        move_speed: 15.0,
+        vision_radius: 144.0,
+        vision_fov_deg: 145.0,
+        food_min: 30,
+        food_max: 50,
+        peck_damage: 4,
+        peck_range: 30.4,
+        peck_cooldown: 1.35,
+    ),
+    sheep: (
+        hp: 45,
+        move_speed: 74.0,
+        vision_radius: 160.0,
+        vision_fov_deg: 115.0,
+        ram_damage: 9,
+        ram_range_cells: 0.9,
+        ram_cooldown: 1.7,
+        food_drop_min: 35,
+        food_drop_max: 60,
+        graze_heal_amount: 2,
+        graze_heal_tick_secs: 2.0,
+    ),
+    gold: (
+        amount_min: 35,
+        amount_max: 90,
+    ),
+    tree: (
+        wood_min: 200,
+        wood_max: 300,
+    ),
+    bush: (
+        wood_min: 10,
+        wood_max: 20,
+    ),
+    rock: (
+        stone_min: 20,
+        stone_max: 70,
+    ),
+    water_rock: (
+        stone_min: 20,
+        stone_max: 70,
+    ),
+)

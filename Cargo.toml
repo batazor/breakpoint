@@ -1,0 +1,47 @@
+[workspace]
+members = [".", "crates/game_types", "crates/sheep"]
+resolver = "3"
+
+[package]
+name = "breakpoint_2d"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[dependencies]
+game_types = { path = "crates/game_types" }
+sheep = { path = "crates/sheep" }
+rand = "0.9"
+ron = "0.12"
+bevy_ghx_proc_gen = { version = "0.8.0", default-features = false, features = ["bevy_ghx_grid"] }
+bevy_northstar = "0.6"
+bevy = { version = "0.18.1", default-features = false, features = [
+    "async_executor",
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_mesh",
+    "bevy_input_focus",
+    "bevy_log",
+    "bevy_post_process",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_state",
+    "bevy_text",
+    "bevy_window",
+    "bevy_winit",
+    "custom_cursor",
+    "default_font",
+    "debug",
+    "keyboard",
+    "mouse",
+    "multi_threaded",
+    "png",
+    "reflect_auto_register",
+    "std",
+    "sysinfo_plugin",
+    "ui",
+    "wayland",
+    "webgl2",
+    "x11",
+] }

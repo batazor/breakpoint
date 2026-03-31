@@ -1,0 +1,11 @@
+/target/
+
+# Rust backup files
+**/*.rs.bk
+
+# Local environment overrides
+.env
+.env.*
+
+# macOS
+.DS_Store

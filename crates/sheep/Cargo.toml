@@ -1,0 +1,33 @@
+[package]
+name = "sheep"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[dependencies]
+game_types = { path = "../game_types" }
+rand = "0.9"
+bevy_northstar = "0.6"
+big-brain = { git = "https://codeberg.org/stephanvs/big-brain", branch = "main" }
+bevy = { version = "0.18.1", default-features = false, features = [
+    "async_executor",
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_image",
+    "bevy_log",
+    "bevy_post_process",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_window",
+    "bevy_winit",
+    "custom_cursor",
+    "default_font",
+    "multi_threaded",
+    "png",
+    "reflect_auto_register",
+    "std",
+    "wayland",
+    "webgl2",
+    "x11",
+] }

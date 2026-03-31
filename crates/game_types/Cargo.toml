@@ -1,0 +1,10 @@
+[package]
+name = "game_types"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[dependencies]
+bevy_ecs = "0.18.1"
+bevy_math = "0.18.1"
+serde = { version = "1", features = ["derive"] }

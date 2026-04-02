@@ -1,0 +1,1318 @@
+use bevy::{
+    camera::Projection,
+    prelude::*,
+    window::PrimaryWindow,
+};
+use game_types::{Hp, RelationClass, RelationTier, Relations, TamedBy};
+
+use super::style::{
+    apply_schedule_button_style, apply_tab_button_tiny_swords, schedule_button_label,
+};
+use super::*;
+use crate::faction_ai::{DescriptionAiRuntime, description_cache_key_for_actor};
+use crate::farming::{CROP_MAX_STAGE, CropPlot, NpcFarmingTask, NpcFarmingTaskKind};
+use crate::inventory::WorldItemAssets;
+use crate::map_camera::MapNavigateCamera;
+use crate::npc_ai::{NpcIntentHistory, NpcUtilityIntent, NpcUtilityIntentKind};
+use crate::npc_balance::HUNGER_STARVING_THRESHOLD;
+use crate::ui_assets::UiAssets;
+
+#[derive(Resource, Default, Clone)]
+pub struct ActorInventoryDragState {
+    pub dragged: Option<ActorDraggedStack>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ActorDraggedStack {
+    pub origin_index: usize,
+    pub stack: crate::inventory::ItemStack,
+}
+
+fn npc_can_start_campfire(kind: crate::npcs::NpcKind) -> bool {
+    matches!(kind, crate::npcs::NpcKind::Pawn)
+        || kind.faction_kind() == crate::resources::FactionKind::Orc
+}
+
+pub fn clear_invalid_selected_actor(
+    mut selected: ResMut<SelectedActor>,
+    npcs: Query<(), With<Npc>>,
+    animals: Query<(), With<Animal>>,
+) {
+    if let Some(entity) = selected.0 {
+        if npcs.get(entity).is_err() && animals.get(entity).is_err() {
+            selected.0 = None;
+        }
+    }
+}
+
+pub fn select_actor_on_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    hud_block: Res<HudPointerBlock>,
+    trade_modal: Res<TradeModalState>,
+    hovered: Res<crate::map::HoveredCell>,
+    dev_mode: Res<DeveloperMode>,
+    placement: Res<ConstructionPlacementState>,
+    context_menu: Res<NpcContextMenuState>,
+    mut selected_actor: ResMut<SelectedActor>,
+    mut selected_building: ResMut<crate::buildings::SelectedBuilding>,
+    mut selected_gold_mine: ResMut<SelectedGoldMine>,
+    ui_blockers: Query<&Interaction, With<UiPointerBlocker>>,
+    npcs: Query<(Entity, &crate::npcs::MapCell), With<Npc>>,
+    animals: Query<(Entity, &Transform), (With<Animal>, Without<Npc>)>,
+    crops: Query<&CropPlot>,
+) {
+    let ui_blocks_click = ui_blockers
+        .iter()
+        .any(|interaction| matches!(*interaction, Interaction::Hovered | Interaction::Pressed));
+
+    if !mouse_buttons.just_pressed(MouseButton::Left)
+        || hud_block.0
+        || trade_modal.open
+        || ui_blocks_click
+        || placement.selected_kind.is_some()
+        || context_menu.open
+    {
+        return;
+    }
+
+    let Some(cell) = hovered.0 else {
+        selected_actor.0 = None;
+        return;
+    };
+
+    let hovered_world = crate::map::cell_center_local(cell);
+    let crop_hit = crops.iter().any(|crop| crop.cell == cell);
+    if crop_hit {
+        return;
+    }
+    let npc_hit = npcs
+        .iter()
+        .find(|(_, npc_cell)| npc_cell.0 == cell)
+        .map(|(entity, _)| entity);
+    let animal_hit = animals
+        .iter()
+        .filter(|(_, tf)| crate::map::world_pos_to_cell(tf.translation.truncate()) == Some(cell))
+        .min_by(|(_, a), (_, b)| {
+            hovered_world
+                .distance_squared(a.translation.truncate())
+                .total_cmp(&hovered_world.distance_squared(b.translation.truncate()))
+        })
+        .map(|(entity, _)| entity);
+
+    let hit = npc_hit.or_else(|| if dev_mode.0 { animal_hit } else { None });
+
+    selected_actor.0 = hit;
+    if hit.is_some() {
+        selected_building.0 = None;
+        selected_gold_mine.0 = None;
+    }
+}
+
+pub fn open_npc_context_menu_on_empty_cell_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    hud_block: Res<HudPointerBlock>,
+    placement: Res<ConstructionPlacementState>,
+    hovered: Res<crate::map::HoveredCell>,
+    local_player: Res<LocalPlayerId>,
+    dev_mode: Res<DeveloperMode>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    tilemap: Res<crate::map::TileMap>,
+    occupancy: Res<sheep::MoverOccupancy>,
+    existing_buildings: Query<&crate::buildings::BuildingFootprint, With<Building>>,
+    existing_sites: Query<
+        &crate::buildings::BuildingFootprint,
+        With<crate::buildings::ConstructionSite>,
+    >,
+    selected_actor: Res<SelectedActor>,
+    mut context_menu: ResMut<NpcContextMenuState>,
+    npc_q: Query<(&PlayerId, &crate::npcs::NpcKind, &crate::npcs::MapCell), With<Npc>>,
+    crop_q: Query<&CropPlot>,
+) {
+    if !mouse_buttons.just_pressed(MouseButton::Left)
+        || hud_block.0
+        || placement.selected_kind.is_some()
+    {
+        return;
+    }
+
+    let Some(actor) = selected_actor.0 else {
+        return;
+    };
+    let Ok((owner, kind, map_cell)) = npc_q.get(actor) else {
+        return;
+    };
+    if !npc_can_start_campfire(*kind) {
+        return;
+    }
+    if owner.0 != local_player.0 && !dev_mode.0 {
+        return;
+    }
+
+    let Some(target_cell) = hovered.0 else {
+        return;
+    };
+    if crop_q.iter().any(|crop| crop.cell == target_cell) {
+        return;
+    }
+    if target_cell == map_cell.0 {
+        return;
+    }
+    if !crate::buildings::can_place_building_at(
+        &tilemap,
+        &occupancy,
+        target_cell,
+        UVec2::ONE,
+        &existing_buildings,
+        &existing_sites,
+    ) {
+        return;
+    }
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+
+    context_menu.open = true;
+    context_menu.actor = Some(actor);
+    context_menu.owner = Some(*owner);
+    context_menu.cell = Some(target_cell);
+    context_menu.crop = None;
+    context_menu.screen_pos = cursor;
+}
+
+pub fn open_npc_context_menu_on_crop_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    hud_block: Res<HudPointerBlock>,
+    placement: Res<ConstructionPlacementState>,
+    hovered: Res<crate::map::HoveredCell>,
+    local_player: Res<LocalPlayerId>,
+    dev_mode: Res<DeveloperMode>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    selected_actor: Res<SelectedActor>,
+    mut context_menu: ResMut<NpcContextMenuState>,
+    npc_q: Query<(&PlayerId, &crate::npcs::NpcKind), With<Npc>>,
+    crop_q: Query<(Entity, &CropPlot)>,
+) {
+    if !mouse_buttons.just_pressed(MouseButton::Left)
+        || hud_block.0
+        || placement.selected_kind.is_some()
+    {
+        return;
+    }
+
+    let Some(actor) = selected_actor.0 else {
+        return;
+    };
+    let Ok((owner, kind)) = npc_q.get(actor) else {
+        return;
+    };
+    if !matches!(
+        kind,
+        crate::npcs::NpcKind::Pawn | crate::npcs::NpcKind::Goblin
+    ) {
+        return;
+    }
+    if owner.0 != local_player.0 && !dev_mode.0 {
+        return;
+    }
+
+    let Some(target_cell) = hovered.0 else {
+        return;
+    };
+    let Some((crop_entity, crop)) = crop_q
+        .iter()
+        .find(|(_, crop)| crop.cell == target_cell && crop.stage >= CROP_MAX_STAGE)
+    else {
+        return;
+    };
+    if crop.owner.is_some_and(|crop_owner| crop_owner != *owner) {
+        return;
+    }
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+
+    context_menu.open = true;
+    context_menu.actor = Some(actor);
+    context_menu.owner = Some(*owner);
+    context_menu.cell = Some(target_cell);
+    context_menu.crop = Some(crop_entity);
+    context_menu.screen_pos = cursor;
+}
+
+pub fn dismiss_npc_context_menu_on_world_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    hud_block: Res<HudPointerBlock>,
+    mut context_menu: ResMut<NpcContextMenuState>,
+) {
+    if !context_menu.open {
+        return;
+    }
+    if mouse_buttons.just_pressed(MouseButton::Right) {
+        *context_menu = NpcContextMenuState::default();
+        return;
+    }
+    if mouse_buttons.just_pressed(MouseButton::Left) && !hud_block.0 {
+        *context_menu = NpcContextMenuState::default();
+    }
+}
+
+pub fn sync_npc_context_menu(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    selected_actor: Res<SelectedActor>,
+    context_menu: Res<NpcContextMenuState>,
+    mut visibility_q: ParamSet<(
+        Query<(&mut Node, &mut Visibility), With<NpcContextMenuRoot>>,
+        Query<&mut Visibility, With<NpcContextMenuCampfireButton>>,
+        Query<
+            &mut Visibility,
+            (
+                With<NpcContextMenuHarvestButton>,
+                Without<NpcContextMenuCampfireButton>,
+            ),
+        >,
+    )>,
+    mut title_q: Query<&mut Text, With<NpcContextMenuTitle>>,
+    names: Query<&Name>,
+    crops: Query<&CropPlot>,
+) {
+    {
+        let mut root = visibility_q.p0();
+        let Ok((mut node, mut visibility)) = root.single_mut() else {
+            return;
+        };
+        let valid_actor = context_menu
+            .actor
+            .zip(selected_actor.0)
+            .is_some_and(|(menu_actor, selected)| menu_actor == selected);
+        if !context_menu.open || context_menu.cell.is_none() || !valid_actor {
+            node.display = Display::None;
+            *visibility = Visibility::Hidden;
+            return;
+        }
+
+        let Ok(window) = windows.single() else {
+            node.display = Display::None;
+            *visibility = Visibility::Hidden;
+            return;
+        };
+        let menu_size = Vec2::new(220.0, 92.0);
+        let pos = context_menu.screen_pos;
+        let left = pos
+            .x
+            .clamp(8.0, (window.width() - menu_size.x - 8.0).max(8.0));
+        let top = pos
+            .y
+            .clamp(8.0, (window.height() - menu_size.y - 8.0).max(8.0));
+        node.left = Val::Px(left);
+        node.top = Val::Px(top);
+        node.display = Display::Flex;
+        *visibility = Visibility::Inherited;
+    }
+
+    if let Ok(mut title) = title_q.single_mut() {
+        let actor_name = context_menu
+            .actor
+            .and_then(|entity| names.get(entity).ok())
+            .map(|name| name.as_str())
+            .unwrap_or("NPC");
+        **title = if let Some(crop_entity) = context_menu.crop {
+            let crop_label = crops
+                .get(crop_entity)
+                .map(|crop| crop.crop.label())
+                .unwrap_or("Crop");
+            format!("{actor_name} -> {crop_label}")
+        } else {
+            let cell = context_menu.cell.unwrap_or_default();
+            format!("{actor_name} -> {}, {}", cell.x, cell.y)
+        };
+    }
+    if let Ok(mut campfire_visibility) = visibility_q.p1().single_mut() {
+        *campfire_visibility = if context_menu.crop.is_none() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok(mut harvest_visibility) = visibility_q.p2().single_mut() {
+        *harvest_visibility = if context_menu.crop.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+pub fn handle_npc_context_menu_buttons(
+    mut context_menu: ResMut<NpcContextMenuState>,
+    mut requests: MessageWriter<crate::buildings::RequestConstructionSite>,
+    time: Res<Time>,
+    mut commands: Commands,
+    campfire_q: Query<&Interaction, (With<NpcContextMenuCampfireButton>, Changed<Interaction>)>,
+    harvest_q: Query<&Interaction, (With<NpcContextMenuHarvestButton>, Changed<Interaction>)>,
+    crops: Query<&CropPlot>,
+    npcs: Query<&crate::npcs::NpcKind, With<Npc>>,
+) {
+    if !context_menu.open {
+        return;
+    }
+    for interaction in &campfire_q {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let (Some(owner), Some(cell)) = (context_menu.owner, context_menu.cell) else {
+            continue;
+        };
+        requests.write(crate::buildings::RequestConstructionSite {
+            owner,
+            kind: crate::buildings::BuildingKind::Campfire,
+            origin: cell,
+        });
+        *context_menu = NpcContextMenuState::default();
+    }
+    for interaction in &harvest_q {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let (Some(actor), Some(crop_entity)) = (context_menu.actor, context_menu.crop) else {
+            continue;
+        };
+        let Ok(kind) = npcs.get(actor) else {
+            continue;
+        };
+        let Ok(crop) = crops.get(crop_entity) else {
+            continue;
+        };
+        if crop.stage < CROP_MAX_STAGE {
+            continue;
+        }
+        let intent_kind = match kind {
+            crate::npcs::NpcKind::Pawn => NpcUtilityIntentKind::Farm,
+            crate::npcs::NpcKind::Goblin => NpcUtilityIntentKind::WorkEconomy,
+            _ => continue,
+        };
+        let now_secs = time.elapsed_secs_f64();
+        commands.entity(actor).insert((
+            NpcFarmingTask {
+                kind: NpcFarmingTaskKind::Harvest,
+                target_cell: crop.cell,
+                crop: Some(crop.crop),
+                garden: crop.planted_in_garden,
+            },
+            NpcUtilityIntent { kind: intent_kind },
+            NpcIntentHistory {
+                last_kind: intent_kind,
+                last_changed_at: now_secs,
+            },
+        ));
+        *context_menu = NpcContextMenuState::default();
+    }
+}
+
+pub fn handle_actor_panel_tab_buttons(
+    mut state: ResMut<ActorPanelState>,
+    q: Query<(&Interaction, &ActorPanelTabButton), Changed<Interaction>>,
+) {
+    for (interaction, button) in &q {
+        if *interaction == Interaction::Pressed {
+            state.tab = button.0;
+        }
+    }
+}
+
+fn selected_actor_kind(
+    selected: Option<Entity>,
+    npc_q: &Query<(), With<Npc>>,
+    animal_q: &Query<(), With<Animal>>,
+) -> Option<(Entity, bool, bool)> {
+    let entity = selected?;
+    let is_npc = npc_q.get(entity).is_ok();
+    let is_animal = animal_q.get(entity).is_ok();
+    (is_npc || is_animal).then_some((entity, is_npc, is_animal))
+}
+
+pub fn update_actor_panel_root(
+    selected: Res<SelectedActor>,
+    npc_q: Query<(), With<Npc>>,
+    animal_q: Query<(), With<Animal>>,
+    mut root_q: Query<(&mut Visibility, &mut Node), With<ActorPanelRoot>>,
+) {
+    let Ok((mut root_vis, mut root_node)) = root_q.single_mut() else {
+        return;
+    };
+    let visible = selected_actor_kind(selected.0, &npc_q, &animal_q).is_some();
+    root_node.display = if visible {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    *root_vis = if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+}
+
+pub fn clamp_actor_panel_tab(
+    selected: Res<SelectedActor>,
+    dev_mode: Res<DeveloperMode>,
+    npc_q: Query<(), With<Npc>>,
+    animal_q: Query<(), With<Animal>>,
+    mut state: ResMut<ActorPanelState>,
+) {
+    let Some((_, is_npc, _)) = selected_actor_kind(selected.0, &npc_q, &animal_q) else {
+        return;
+    };
+    if !is_npc && matches!(state.tab, ActorPanelTab::Inventory) {
+        state.tab = ActorPanelTab::Relations;
+    }
+    if !is_npc && matches!(state.tab, ActorPanelTab::Schedule) {
+        state.tab = ActorPanelTab::Relations;
+    }
+    if !is_npc && matches!(state.tab, ActorPanelTab::Overview) && dev_mode.0 {
+        state.tab = ActorPanelTab::Relations;
+    }
+}
+
+pub fn update_actor_panel_texts(
+    selected: Res<SelectedActor>,
+    dev_mode: Res<DeveloperMode>,
+    descriptions: Res<DescriptionAiRuntime>,
+    names: Query<&Name>,
+    hp_q: Query<&Hp>,
+    tamed_by_q: Query<&TamedBy>,
+    mut npc_detail_q: ParamSet<(
+        Query<&crate::npcs::Hunger, With<Npc>>,
+        Query<&crate::npcs::NpcMood, With<Npc>>,
+        Query<&crate::npcs::NpcMemoryLog, With<Npc>>,
+        Query<&NpcUtilityIntent, With<Npc>>,
+        Query<&Sleep, With<Npc>>,
+    )>,
+    resident_q: Query<&ResidentOf, With<Npc>>,
+    houses_q: Query<&HouseResidence, With<Building>>,
+    stationed_q: Query<&StationedAt, With<Npc>>,
+    towers_q: Query<&TowerWatchpost, With<Building>>,
+    npc_q: Query<(&NpcRole, &NpcSkills, &NpcAge, &NpcGender), With<Npc>>,
+    inventory_q: Query<(&Inventory, Option<&EquippedTool>), With<Npc>>,
+    animal_q: Query<&AnimalKind, With<Animal>>,
+    mut text_q: ParamSet<(
+        Query<&mut Text, With<ActorPanelTitle>>,
+        Query<&mut Text, With<ActorPanelBody>>,
+        Query<&mut Text, With<ActorInventoryText>>,
+    )>,
+) {
+    let Some(entity) = selected.0 else {
+        return;
+    };
+    let is_npc = npc_q.get(entity).is_ok();
+    let animal_kind = animal_q.get(entity).ok().copied();
+    if !is_npc && animal_kind.is_none() {
+        return;
+    }
+
+    let name = names
+        .get(entity)
+        .map(|name| name.as_str().to_string())
+        .unwrap_or_else(|_| "Actor".to_string());
+    let hp = hp_q.get(entity).copied().unwrap_or(Hp::new(0, 0));
+
+    if let Ok(mut title) = text_q.p0().single_mut() {
+        **title = name;
+    }
+
+    if let Ok(mut body) = text_q.p1().single_mut() {
+        let description_prefix = if is_npc {
+            let key = description_cache_key_for_actor(entity);
+            if let Some(cached) = descriptions.cache.get(&key) {
+                if cached.text.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n\n", cached.text)
+                }
+            } else if descriptions.in_flight.contains(&key) {
+                "Generating description...\n\n".to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        **body = if let Ok((role, skills, age, gender)) = npc_q.get(entity) {
+            let hunger_line = npc_detail_q
+                .p0()
+                .get(entity)
+                .map(|hunger| {
+                    let state = if hunger.food <= HUNGER_STARVING_THRESHOLD {
+                        "Starving"
+                    } else if hunger.food <= 40.0 {
+                        "Hungry"
+                    } else {
+                        "Fed"
+                    };
+                    format!("Hunger: {:.0}/100 ({})", hunger.food, state)
+                })
+                .unwrap_or_else(|_| "Hunger: n/a".to_string());
+            let sleep_line = npc_detail_q
+                .p4()
+                .get(entity)
+                .map(|sleep| {
+                    format!(
+                        "Sleep: {:.0}/100 ({})",
+                        sleep.rest,
+                        if sleep.sleeping { "Sleeping" } else { "Awake" }
+                    )
+                })
+                .unwrap_or_else(|_| "Sleep: n/a".to_string());
+            let home_line = resident_q
+                .get(entity)
+                .ok()
+                .and_then(|resident| {
+                    houses_q
+                        .get(resident.0)
+                        .ok()
+                        .map(|house| format!("Home: assigned house ({})", house.capacity))
+                })
+                .unwrap_or_else(|| "Home: independent".to_string());
+            let tower_line = stationed_q
+                .get(entity)
+                .ok()
+                .and_then(|stationed| {
+                    towers_q
+                        .get(stationed.0)
+                        .ok()
+                        .map(|tower| format!("Tower: assigned watchpost ({})", tower.capacity))
+                })
+                .unwrap_or_else(|| "Tower: none".to_string());
+            let mood_line = npc_detail_q
+                .p1()
+                .get(entity)
+                .map(|mood| format!("Mood: {:+.0} (target {:+.0})", mood.current, mood.target))
+                .unwrap_or_else(|_| "Mood: n/a".to_string());
+            let dev_intent_line = if dev_mode.0 {
+                npc_detail_q
+                    .p3()
+                    .get(entity)
+                    .map(|intent| format!("Intent: {:?}", intent.kind))
+                    .unwrap_or_else(|_| "Intent: n/a".to_string())
+            } else {
+                String::new()
+            };
+            let memory_lines = npc_detail_q
+                .p2()
+                .get(entity)
+                .map(|log| {
+                    let mut memories: Vec<_> = log
+                        .entries
+                        .iter()
+                        .filter(|entry| entry.is_active())
+                        .collect();
+                    memories.sort_by(|left, right| {
+                        right
+                            .mood_effect()
+                            .abs()
+                            .total_cmp(&left.mood_effect().abs())
+                    });
+                    if memories.is_empty() {
+                        "Memories: none".to_string()
+                    } else {
+                        let lines = memories
+                            .into_iter()
+                            .take(3)
+                            .map(|entry| {
+                                format!("{} ({:+.1})", entry.kind.label(), entry.mood_effect())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        format!("Memories\n{lines}")
+                    }
+                })
+                .unwrap_or_else(|_| "Memories: n/a".to_string());
+            let overview_lines = if dev_mode.0 {
+                format!(
+                    "{hunger_line}\n{sleep_line}\n{mood_line}\n{dev_intent_line}\n{home_line}\n{tower_line}"
+                )
+            } else {
+                format!("{hunger_line}\n{sleep_line}\n{mood_line}\n{home_line}\n{tower_line}")
+            };
+            format!(
+                "{}Role: {}\nGender: {}\nAge: {}\nHealth: {}/{}\n{}\n\n{}\n\n{}\n\nSkills\nMelee: {}\n{}\n\nSocial: {}\n{}\n\nIntellect: {}\n{}\n\nShooting: {}\n{}\n\nConstruction: {}\n{}\n\nMining: {}\n{}",
+                description_prefix,
+                role.label(),
+                match gender {
+                    NpcGender::Female => "Female",
+                    NpcGender::Male => "Male",
+                },
+                age.0,
+                hp.current,
+                hp.max,
+                overview_lines,
+                memory_lines,
+                role.short_description(),
+                skills.melee,
+                NpcSkills::MELEE_DESCRIPTION,
+                skills.social,
+                NpcSkills::SOCIAL_DESCRIPTION,
+                skills.intellect,
+                NpcSkills::INTELLECT_DESCRIPTION,
+                skills.shooting,
+                NpcSkills::SHOOTING_DESCRIPTION,
+                skills.construction,
+                NpcSkills::CONSTRUCTION_DESCRIPTION,
+                skills.mining,
+                NpcSkills::MINING_DESCRIPTION,
+            )
+        } else {
+            let species = animal_kind.map(AnimalKind::label).unwrap_or("Animal");
+            let owner = tamed_by_q
+                .get(entity)
+                .ok()
+                .and_then(|tamed| {
+                    names
+                        .get(tamed.0)
+                        .ok()
+                        .map(|name| name.as_str().to_string())
+                })
+                .unwrap_or_else(|| "None".to_string());
+            format!(
+                "Type: {species}\nHealth: {}/{}\nTamed by: {}",
+                hp.current, hp.max, owner
+            )
+        };
+    }
+
+    if let Ok(mut inventory_text) = text_q.p2().single_mut() {
+        **inventory_text = if let Ok((inventory, equipped)) = inventory_q.get(entity) {
+            let equipped_label = equipped.map(|tool| tool.kind.label()).unwrap_or("None");
+            format!(
+                "Equipped: {equipped_label}   Slots: {}/{}",
+                inventory.stacks.len(),
+                inventory.max_slots
+            )
+        } else if is_npc {
+            "Inventory is empty.".to_string()
+        } else {
+            "This actor has no inventory.".to_string()
+        };
+    }
+}
+
+pub fn update_actor_inventory_slots(
+    selected: Res<SelectedActor>,
+    inventory_q: Query<&Inventory, With<Npc>>,
+    drag: Res<ActorInventoryDragState>,
+    item_assets: Res<WorldItemAssets>,
+    mut slot_q: Query<(
+        &ActorInventorySlot,
+        &Interaction,
+        &mut Visibility,
+        &mut BackgroundColor,
+        &Children,
+    )>,
+    mut slot_text_q: Query<(&ActorInventorySlotText, &mut Text)>,
+    mut slot_icon_q: Query<(&ActorInventorySlotIcon, &mut ImageNode, &mut Visibility)>,
+) {
+    let inventory = selected.0.and_then(|entity| inventory_q.get(entity).ok());
+
+    for (slot, interaction, mut visibility, mut background, children) in &mut slot_q {
+        let Some(inventory) = inventory else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        if slot.0 >= inventory.max_slots {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        *visibility = Visibility::Inherited;
+
+        let stack = inventory.stacks.get(slot.0).copied();
+        let filled = stack.is_some();
+        let hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
+        let dragging_source = drag
+            .dragged
+            .is_some_and(|dragged| dragged.origin_index == slot.0);
+
+        *background = if dragging_source {
+            BackgroundColor(Color::srgba(0.44, 0.33, 0.10, 0.95))
+        } else if hovered && filled {
+            BackgroundColor(Color::srgba(0.27, 0.21, 0.11, 0.95))
+        } else if filled {
+            BackgroundColor(Color::srgba(0.17, 0.14, 0.10, 0.94))
+        } else {
+            BackgroundColor(Color::srgba(0.13, 0.11, 0.09, 0.94))
+        };
+
+        for child in children.iter() {
+            if let Ok((slot_text, mut text)) = slot_text_q.get_mut(child) {
+                if slot_text.0 != slot.0 {
+                    continue;
+                }
+                **text = stack
+                    .map(|stack| format!("{}\nx{}", stack.kind.label(), stack.amount))
+                    .unwrap_or_else(|| "Empty".to_string());
+            }
+            if let Ok((icon, mut image, mut icon_vis)) = slot_icon_q.get_mut(child) {
+                if icon.0 != slot.0 {
+                    continue;
+                }
+                if let Some(stack) = stack {
+                    *image = item_kind_to_image_node(stack.kind, &item_assets);
+                    *icon_vis = Visibility::Inherited;
+                } else {
+                    *icon_vis = Visibility::Hidden;
+                }
+            }
+        }
+    }
+}
+
+fn item_kind_to_image_node(kind: crate::inventory::ItemKind, assets: &WorldItemAssets) -> ImageNode {
+    match kind {
+        crate::inventory::ItemKind::Food
+        | crate::inventory::ItemKind::CarrotSapling
+        | crate::inventory::ItemKind::EggplantSapling
+        | crate::inventory::ItemKind::PumpkinSapling
+        | crate::inventory::ItemKind::TomatoSapling
+        | crate::inventory::ItemKind::PepperSapling
+        | crate::inventory::ItemKind::CabbageSapling
+        | crate::inventory::ItemKind::LettuceSapling => ImageNode::new(assets.food.clone()),
+        crate::inventory::ItemKind::Wood => ImageNode::new(assets.wood.clone()),
+        crate::inventory::ItemKind::Stone => ImageNode::new(assets.stone.clone()),
+        crate::inventory::ItemKind::Gold => ImageNode::new(assets.gold.clone()),
+        crate::inventory::ItemKind::Skull => ImageNode::new(assets.skull.clone()),
+        crate::inventory::ItemKind::Arrow => ImageNode::new(assets.arrow.clone()),
+        crate::inventory::ItemKind::Dynamite => ImageNode::from_atlas_image(
+            assets.dynamite.clone(),
+            TextureAtlas {
+                layout: assets.dynamite_layout.clone(),
+                index: 0,
+            },
+        ),
+        crate::inventory::ItemKind::Hammer => ImageNode::new(assets.hammer.clone()),
+        crate::inventory::ItemKind::Axe => ImageNode::new(assets.axe.clone()),
+        crate::inventory::ItemKind::Sword => ImageNode::new(assets.sword.clone()),
+        crate::inventory::ItemKind::Pickaxe => ImageNode::new(assets.pickaxe.clone()),
+    }
+}
+
+pub fn update_actor_panel_preview(
+    selected: Res<SelectedActor>,
+    ui_assets: Res<UiAssets>,
+    npc_kinds: Query<&crate::npcs::NpcKind, With<Npc>>,
+    sprites: Query<&Sprite>,
+    mut preview_q: Query<(&mut ImageNode, &mut Visibility), With<ActorPreviewImage>>,
+) {
+    let Ok((mut image_node, mut visibility)) = preview_q.single_mut() else {
+        return;
+    };
+
+    let preview_image = selected.0.and_then(|entity| {
+        if let Ok(kind) = npc_kinds.get(entity) {
+            match kind {
+                crate::npcs::NpcKind::Archer => {
+                    Some(ImageNode::new(ui_assets.actor_avatar_archer.clone()))
+                }
+                crate::npcs::NpcKind::Lancer => {
+                    Some(ImageNode::new(ui_assets.actor_avatar_lancer.clone()))
+                }
+                crate::npcs::NpcKind::Monk => {
+                    Some(ImageNode::new(ui_assets.actor_avatar_monk.clone()))
+                }
+                crate::npcs::NpcKind::Pawn => {
+                    Some(ImageNode::new(ui_assets.actor_avatar_pawn.clone()))
+                }
+                crate::npcs::NpcKind::Warrior => {
+                    Some(ImageNode::new(ui_assets.actor_avatar_warrior.clone()))
+                }
+                _ => {
+                    let sprite = sprites.get(entity).ok()?;
+                    if sprite.image == Handle::default() {
+                        None
+                    } else if let Some(atlas) = &sprite.texture_atlas {
+                        Some(ImageNode::from_atlas_image(
+                            sprite.image.clone(),
+                            TextureAtlas {
+                                layout: atlas.layout.clone(),
+                                index: 0,
+                            },
+                        ))
+                    } else {
+                        Some(ImageNode::new(sprite.image.clone()))
+                    }
+                }
+            }
+        } else {
+            let sprite = sprites.get(entity).ok()?;
+            if sprite.image == Handle::default() {
+                None
+            } else if let Some(atlas) = &sprite.texture_atlas {
+                Some(ImageNode::from_atlas_image(
+                    sprite.image.clone(),
+                    TextureAtlas {
+                        layout: atlas.layout.clone(),
+                        index: 0,
+                    },
+                ))
+            } else {
+                Some(ImageNode::new(sprite.image.clone()))
+            }
+        }
+    });
+
+    if let Some(preview_image) = preview_image {
+        *image_node = preview_image;
+        *visibility = Visibility::Inherited;
+    } else {
+        *visibility = Visibility::Hidden;
+    }
+}
+
+pub fn begin_actor_inventory_drag(
+    selected: Res<SelectedActor>,
+    mut drag: ResMut<ActorInventoryDragState>,
+    mut inventories: Query<&mut Inventory, With<Npc>>,
+    buttons: Query<(&Interaction, &ActorInventorySlotButton), (With<Button>, Changed<Interaction>)>,
+) {
+    if drag.dragged.is_some() {
+        return;
+    }
+    let Some(actor) = selected.0 else {
+        return;
+    };
+    let Ok(mut inventory) = inventories.get_mut(actor) else {
+        return;
+    };
+
+    for (interaction, button) in &buttons {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let index = button.0;
+        if index >= inventory.stacks.len() {
+            continue;
+        }
+        let stack = inventory.stacks.remove(index);
+        drag.dragged = Some(ActorDraggedStack {
+            origin_index: index,
+            stack,
+        });
+        break;
+    }
+}
+
+pub fn release_actor_inventory_drag(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    selected: Res<SelectedActor>,
+    mut drag: ResMut<ActorInventoryDragState>,
+    mut inventories: Query<&mut Inventory, With<Npc>>,
+    buttons: Query<(&Interaction, &ActorInventorySlotButton), With<Button>>,
+) {
+    if !mouse_buttons.just_released(MouseButton::Left) {
+        return;
+    }
+    let Some(dragged) = drag.dragged.take() else {
+        return;
+    };
+    let Some(actor) = selected.0 else {
+        return;
+    };
+    let Ok(mut inventory) = inventories.get_mut(actor) else {
+        return;
+    };
+
+    let target = buttons
+        .iter()
+        .find(|(interaction, _)| matches!(**interaction, Interaction::Hovered | Interaction::Pressed))
+        .map(|(_, button)| button.0);
+
+    if let Some(target_index) = target {
+        // В инвентаре стеки упакованы без пустот, поэтому «перенос в пустой слот» по сути = reorder.
+        let target_index = target_index.min(inventory.max_slots.saturating_sub(1));
+        let insert_index = target_index.min(inventory.stacks.len());
+        inventory.stacks.insert(insert_index, dragged.stack);
+    } else {
+        // Drop в пустоту — возвращаем на исходную позицию (или в конец, если индекс вне диапазона).
+        let insert_index = dragged.origin_index.min(inventory.stacks.len());
+        inventory.stacks.insert(insert_index, dragged.stack);
+    }
+}
+
+pub fn sync_actor_inventory_drag_preview_position(
+    drag: Res<ActorInventoryDragState>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut preview_q: Query<(&mut Node, &mut Visibility, &Children), With<ActorInventoryDragPreview>>,
+    item_assets: Res<WorldItemAssets>,
+    mut icon_q: Query<&mut ImageNode, With<ActorInventoryDragPreviewIcon>>,
+    mut text_q: Query<&mut Text, With<ActorInventoryDragPreviewText>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Ok((mut node, mut visibility, children)) = preview_q.single_mut() else {
+        return;
+    };
+
+    let Some(dragged) = drag.dragged else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+
+    node.left = Val::Px(cursor.x + 12.0);
+    node.top = Val::Px(cursor.y + 12.0);
+    *visibility = Visibility::Inherited;
+
+    for child in children.iter() {
+        if let Ok(mut icon) = icon_q.get_mut(child) {
+            *icon = item_kind_to_image_node(dragged.stack.kind, &item_assets);
+        }
+        if let Ok(mut text) = text_q.get_mut(child) {
+            **text = format!("{} x{}", dragged.stack.kind.label(), dragged.stack.amount);
+        }
+    }
+}
+
+pub fn sync_actor_dialogue_button_visibility(
+    selected: Res<SelectedActor>,
+    npc_q: Query<(), With<Npc>>,
+    mut q: Query<&mut Visibility, With<ActorDialogueButton>>,
+) {
+    let Ok(mut visibility) = q.single_mut() else {
+        return;
+    };
+    *visibility = if selected.0.is_some_and(|entity| npc_q.get(entity).is_ok()) {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+}
+
+pub fn sync_actor_focus_camera_button_visibility(
+    selected: Res<SelectedActor>,
+    npc_q: Query<(), With<Npc>>,
+    mut q: Query<&mut Visibility, With<ActorFocusCameraButton>>,
+) {
+    let Ok(mut visibility) = q.single_mut() else {
+        return;
+    };
+    *visibility = if selected.0.is_some_and(|entity| npc_q.get(entity).is_ok()) {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+}
+
+pub fn handle_actor_focus_camera_button(
+    selected: Res<SelectedActor>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    actor_transforms: Query<&Transform, Without<MapNavigateCamera>>,
+    mut cameras: Query<
+        (&mut Transform, &mut Projection, &mut MapNavigateCamera),
+        With<MapNavigateCamera>,
+    >,
+    q: Query<&Interaction, (With<ActorFocusCameraButton>, Changed<Interaction>)>,
+) {
+    if !q.iter().any(|interaction| *interaction == Interaction::Pressed) {
+        return;
+    }
+
+    let Some(actor) = selected.0 else {
+        return;
+    };
+    let Ok(actor_transform) = actor_transforms.get(actor) else {
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Ok((mut camera_transform, mut projection, mut nav)) = cameras.single_mut() else {
+        return;
+    };
+    let Projection::Orthographic(ortho) = &mut *projection else {
+        return;
+    };
+
+    let focus_position = actor_transform.translation.truncate();
+    let focus_zoom = nav.target_scale.min(0.45);
+
+    nav.target_position = Some(focus_position);
+    nav.target_scale = focus_zoom;
+    nav.zoom_velocity = 0.0;
+    nav.zoom_anchor_viewport = Vec2::new(window.width() * 0.5, window.height() * 0.5);
+    nav.zoom_anchor_world = Some(focus_position);
+
+    if ortho.scale <= focus_zoom + 0.02 {
+        camera_transform.translation.x = focus_position.x;
+        camera_transform.translation.y = focus_position.y;
+    }
+}
+
+pub fn sync_actor_panel_body_visibility(
+    state: Res<ActorPanelState>,
+    mut vis_q: ParamSet<(
+        Query<&mut Visibility, With<ActorOverviewRoot>>,
+        Query<&mut Visibility, With<ActorInventoryRoot>>,
+        Query<&mut Visibility, With<ActorRelationsRoot>>,
+        Query<&mut Visibility, With<ActorScheduleRoot>>,
+    )>,
+) {
+    if let Ok(mut overview_vis) = vis_q.p0().single_mut() {
+        *overview_vis = if matches!(state.tab, ActorPanelTab::Overview) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok(mut inventory_vis) = vis_q.p1().single_mut() {
+        *inventory_vis = if matches!(state.tab, ActorPanelTab::Inventory) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok(mut relations_vis) = vis_q.p2().single_mut() {
+        *relations_vis = if matches!(state.tab, ActorPanelTab::Relations) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok(mut schedule_vis) = vis_q.p3().single_mut() {
+        *schedule_vis = if matches!(state.tab, ActorPanelTab::Schedule) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+pub fn update_actor_relations_text(
+    selected: Res<SelectedActor>,
+    mut state: ResMut<ActorPanelState>,
+    dev_mode: Res<DeveloperMode>,
+    names: Query<&Name>,
+    relations_q: Query<&Relations>,
+    owners_q: Query<(Entity, &PlayerId), With<Npc>>,
+    class_q: Query<&RelationClass>,
+    npc_q: Query<(), With<Npc>>,
+    animal_q: Query<(), With<Animal>>,
+    mut text_q: ParamSet<(
+        Query<&mut Text, With<ActorRelationEmptyText>>,
+        Query<(&ActorRelationRowText, &mut Text)>,
+    )>,
+) {
+    let Some((entity, _, _)) = selected_actor_kind(selected.0, &npc_q, &animal_q) else {
+        return;
+    };
+
+    for slot in &mut state.relation_targets {
+        *slot = None;
+    }
+
+    let mut entries: Vec<(Entity, i16, RelationTier, String)> = Vec::new();
+    if let Ok(relations) = relations_q.get(entity) {
+        for (&target, &score) in &relations.explicit {
+            if score == 0 {
+                continue;
+            }
+            let target_class = class_q.get(target).copied().unwrap_or(RelationClass::Npc);
+            let tier = RelationTier::from_score(relations.resolved_score(target, target_class));
+            let target_name = names
+                .get(target)
+                .map(|name| name.as_str().to_string())
+                .unwrap_or_else(|_| format!("Entity {:?}", target));
+            entries.push((target, score, tier, target_name));
+        }
+
+        if let Ok((_, owner)) = owners_q.get(entity) {
+            for (target, target_owner) in &owners_q {
+                if target == entity || *target_owner != *owner {
+                    continue;
+                }
+                if relations.score_to_entity(target).is_some() {
+                    continue;
+                }
+                let tier = RelationTier::from_score(relations.npc_default);
+                let target_name = names
+                    .get(target)
+                    .map(|name| name.as_str().to_string())
+                    .unwrap_or_else(|_| format!("Entity {:?}", target));
+                entries.push((target, relations.npc_default, tier, target_name));
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        b.1.abs()
+            .cmp(&a.1.abs())
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.0.index().cmp(&b.0.index()))
+    });
+    entries.dedup_by(|a, b| a.0 == b.0);
+
+    if let Ok(mut empty_text) = text_q.p0().single_mut() {
+        **empty_text = if entries.is_empty() {
+            if dev_mode.0 {
+                "No non-zero relations yet.".to_string()
+            } else {
+                "No visible relations yet.".to_string()
+            }
+        } else {
+            format!(
+                "{} relation{}{}",
+                entries.len(),
+                if entries.len() == 1 { "" } else { "s" },
+                if dev_mode.0 {
+                    "  Click a row to edit."
+                } else {
+                    ""
+                }
+            )
+        };
+    }
+
+    for (marker, mut text) in &mut text_q.p1() {
+        let slot = marker.0;
+        let Some((target, score, tier, target_name)) = entries.get(slot) else {
+            **text = String::new();
+            continue;
+        };
+        state.relation_targets[slot] = Some(*target);
+        **text = format!(
+            "{}: {} ({}){}",
+            target_name,
+            score,
+            tier.label(),
+            if dev_mode.0 { "  [edit]" } else { "" }
+        );
+    }
+}
+
+pub fn sync_actor_panel_tab_styles(
+    state: Res<ActorPanelState>,
+    ui: Res<UiAssets>,
+    mut tab_button_q: Query<(
+        &ActorPanelTabButton,
+        &Interaction,
+        &mut ImageNode,
+        &mut BorderColor,
+    )>,
+) {
+    for (button, interaction, mut img, mut border) in &mut tab_button_q {
+        let active = button.0 == state.tab;
+        let hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
+        apply_tab_button_tiny_swords(active, hovered, &mut img, &mut border, &ui);
+    }
+}
+
+pub fn sync_actor_schedule_buttons(
+    selected: Res<SelectedActor>,
+    clock: Res<GameClock>,
+    schedules: Query<&WorkSchedule, With<Npc>>,
+    mut buttons: Query<(
+        &ActorScheduleHourButton,
+        &Children,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+    mut labels: Query<(&ActorScheduleHourLabel, &mut Text)>,
+) {
+    let active_schedule = selected.0.and_then(|entity| schedules.get(entity).ok());
+    let current_hour = clock.current_hour_slot();
+
+    for (button, children, mut bg, mut border) in &mut buttons {
+        let activity = active_schedule
+            .map(|schedule| schedule.activity_at(button.0))
+            .unwrap_or(ScheduleActivity::Work);
+        apply_schedule_button_style(activity, button.0 == current_hour, &mut bg, &mut border);
+
+        for child in children.iter() {
+            if let Ok((label, mut text)) = labels.get_mut(child)
+                && label.0 == button.0
+            {
+                **text = schedule_button_label(button.0, activity, button.0 == current_hour);
+            }
+        }
+    }
+}
+
+pub fn handle_actor_schedule_buttons(
+    selected: Res<SelectedActor>,
+    mut schedules: Query<&mut WorkSchedule, With<Npc>>,
+    q: Query<(&Interaction, &ActorScheduleHourButton), Changed<Interaction>>,
+) {
+    let Some(entity) = selected.0 else {
+        return;
+    };
+    let Ok(mut schedule) = schedules.get_mut(entity) else {
+        return;
+    };
+
+    for (interaction, button) in &q {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        schedule.cycle_hour(button.0);
+    }
+}
+
+pub fn sync_actor_relation_row_visibility(
+    state: Res<ActorPanelState>,
+    mut row_q: Query<(&ActorRelationRow, &mut Visibility)>,
+) {
+    for (row, mut vis) in &mut row_q {
+        *vis = if state
+            .relation_targets
+            .get(row.0)
+            .and_then(|target| *target)
+            .is_some()
+        {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+pub fn open_relation_edit_modal(
+    dev_mode: Res<DeveloperMode>,
+    selected: Res<SelectedActor>,
+    state: Res<ActorPanelState>,
+    relations_q: Query<&Relations>,
+    mut modal: ResMut<ResourceEditModalState>,
+    q: Query<(&Interaction, &ActorRelationRow), Changed<Interaction>>,
+) {
+    if !dev_mode.0 {
+        return;
+    }
+    let Some(owner) = selected.0 else {
+        return;
+    };
+    let Ok(relations) = relations_q.get(owner) else {
+        return;
+    };
+
+    for (interaction, row) in &q {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let Some(Some(target)) = state.relation_targets.get(row.0) else {
+            continue;
+        };
+        let current = relations.score_to_entity(*target).unwrap_or(0);
+        modal.open = true;
+        modal.target = Some(ModalEditTarget::Relation {
+            owner,
+            target: *target,
+        });
+        modal.draft = current.to_string();
+    }
+}

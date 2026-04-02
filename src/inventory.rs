@@ -4,11 +4,14 @@
 
 use bevy::prelude::*;
 use game_types::Hp;
+use strum::EnumMessage;
+use strum_macros::{EnumIter, EnumMessage};
 
-use crate::npcs::Npc;
+use crate::npcs::{Hunger, Npc};
 use crate::resources::{Player, PlayerId, Stockpile};
 use crate::{
     buildings::{Building, BuildingLevel, castle_storage_capacity, highest_castle_level_for_owner},
+    game_audio::GameplayAudioEvent,
     map::YSort,
 };
 
@@ -18,16 +21,54 @@ const WORLD_ITEM_SIZE: f32 = 16.0;
 const WORLD_ITEM_BASE_Z: f32 = 1.58;
 const WORLD_ITEM_HP: u32 = 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    EnumMessage,
+    EnumIter,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum ItemKind {
+    #[strum(message = "Food")]
     Food,
+    #[strum(message = "Carrot Sprout")]
+    CarrotSapling,
+    #[strum(message = "Eggplant Sprout")]
+    EggplantSapling,
+    #[strum(message = "Pumpkin Sprout")]
+    PumpkinSapling,
+    #[strum(message = "Tomato Sprout")]
+    TomatoSapling,
+    #[strum(message = "Pepper Sprout")]
+    PepperSapling,
+    #[strum(message = "Cabbage Sprout")]
+    CabbageSapling,
+    #[strum(message = "Lettuce Sprout")]
+    LettuceSapling,
+    #[strum(message = "Wood")]
     Wood,
+    #[strum(message = "Stone")]
     Stone,
+    #[strum(message = "Gold")]
     Gold,
+    #[strum(message = "Skull")]
+    Skull,
+    #[strum(message = "Arrow")]
     Arrow,
+    #[strum(message = "Dynamite")]
+    Dynamite,
+    #[strum(message = "Hammer")]
     Hammer,
+    #[strum(message = "Axe")]
     Axe,
+    #[strum(message = "Sword")]
     Sword,
+    #[strum(message = "Pickaxe")]
     Pickaxe,
 }
 
@@ -49,26 +90,30 @@ pub struct ToolSpec {
 }
 
 impl ItemKind {
-    pub const fn label(self) -> &'static str {
-        match self {
-            ItemKind::Food => "Food",
-            ItemKind::Wood => "Wood",
-            ItemKind::Stone => "Stone",
-            ItemKind::Gold => "Gold",
-            ItemKind::Arrow => "Arrow",
-            ItemKind::Hammer => "Hammer",
-            ItemKind::Axe => "Axe",
-            ItemKind::Sword => "Sword",
-            ItemKind::Pickaxe => "Pickaxe",
-        }
+    pub fn label(self) -> &'static str {
+        self.get_message().expect("ItemKind message must be defined")
     }
 
     pub const fn max_stack(self) -> u32 {
         match self {
-            ItemKind::Food | ItemKind::Wood | ItemKind::Stone | ItemKind::Gold | ItemKind::Arrow => {
-                DEFAULT_ITEM_MAX_STACK
-            }
-            ItemKind::Hammer | ItemKind::Axe | ItemKind::Sword | ItemKind::Pickaxe => 1,
+            ItemKind::Food
+            | ItemKind::CarrotSapling
+            | ItemKind::EggplantSapling
+            | ItemKind::PumpkinSapling
+            | ItemKind::TomatoSapling
+            | ItemKind::PepperSapling
+            | ItemKind::CabbageSapling
+            | ItemKind::LettuceSapling
+            | ItemKind::Wood
+            | ItemKind::Stone
+            | ItemKind::Gold
+            | ItemKind::Arrow
+            | ItemKind::Dynamite => DEFAULT_ITEM_MAX_STACK,
+            ItemKind::Hammer
+            | ItemKind::Axe
+            | ItemKind::Sword
+            | ItemKind::Pickaxe
+            | ItemKind::Skull => 1,
         }
     }
 
@@ -102,7 +147,43 @@ impl ItemKind {
                 cooldown_secs: 2.15,
                 can_mine_mountains: true,
             }),
-            ItemKind::Food | ItemKind::Wood | ItemKind::Stone | ItemKind::Gold | ItemKind::Arrow => None,
+            ItemKind::Food
+            | ItemKind::CarrotSapling
+            | ItemKind::EggplantSapling
+            | ItemKind::PumpkinSapling
+            | ItemKind::TomatoSapling
+            | ItemKind::PepperSapling
+            | ItemKind::CabbageSapling
+            | ItemKind::LettuceSapling
+            | ItemKind::Wood
+            | ItemKind::Stone
+            | ItemKind::Gold
+            | ItemKind::Skull
+            | ItemKind::Arrow
+            | ItemKind::Dynamite => None,
+        }
+    }
+
+    pub const fn trade_value(self) -> i32 {
+        match self {
+            ItemKind::Food => 2,
+            ItemKind::CarrotSapling
+            | ItemKind::EggplantSapling
+            | ItemKind::PumpkinSapling
+            | ItemKind::TomatoSapling
+            | ItemKind::PepperSapling
+            | ItemKind::CabbageSapling
+            | ItemKind::LettuceSapling => 3,
+            ItemKind::Wood => 1,
+            ItemKind::Stone => 1,
+            ItemKind::Gold => 8,
+            ItemKind::Skull => 4,
+            ItemKind::Arrow => 2,
+            ItemKind::Dynamite => 12,
+            ItemKind::Hammer => 18,
+            ItemKind::Axe => 20,
+            ItemKind::Sword => 22,
+            ItemKind::Pickaxe => 24,
         }
     }
 }
@@ -120,6 +201,10 @@ impl ItemStack {
 
     pub const fn is_empty(self) -> bool {
         self.amount == 0
+    }
+
+    pub const fn trade_value(self) -> i32 {
+        self.kind.trade_value() * self.amount as i32
     }
 }
 
@@ -231,7 +316,10 @@ pub struct WorldItemAssets {
     pub wood: Handle<Image>,
     pub stone: Handle<Image>,
     pub gold: Handle<Image>,
+    pub skull: Handle<Image>,
     pub arrow: Handle<Image>,
+    pub dynamite: Handle<Image>,
+    pub dynamite_layout: Handle<TextureAtlasLayout>,
     pub hammer: Handle<Image>,
     pub axe: Handle<Image>,
     pub sword: Handle<Image>,
@@ -249,20 +337,6 @@ impl Default for InventoryCollector {
             pickup_range: NPC_ITEM_PICKUP_RANGE,
         }
     }
-}
-
-pub fn setup_world_item_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(WorldItemAssets {
-        food: asset_server.load("loot/Meat_Resource.png"),
-        wood: asset_server.load("loot/Wood_Resource.png"),
-        stone: asset_server.load("loot/Stone_Resource.png"),
-        gold: asset_server.load("loot/Gold_Resource.png"),
-        arrow: asset_server.load("loot/Arrow.png"),
-        hammer: asset_server.load("loot/Tool_01.png"),
-        axe: asset_server.load("loot/Tool_02.png"),
-        sword: asset_server.load("loot/Tool_03.png"),
-        pickaxe: asset_server.load("loot/Tool_04.png"),
-    });
 }
 
 pub fn spawn_world_item(
@@ -312,6 +386,18 @@ pub fn sync_world_item_visuals(
                 custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE)),
                 ..default()
             },
+            ItemKind::CarrotSapling
+            | ItemKind::EggplantSapling
+            | ItemKind::PumpkinSapling
+            | ItemKind::TomatoSapling
+            | ItemKind::PepperSapling
+            | ItemKind::CabbageSapling
+            | ItemKind::LettuceSapling => Sprite {
+                image: assets.food.clone(),
+                custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE * 0.95)),
+                color: Color::srgb(0.72, 0.90, 0.62),
+                ..default()
+            },
             ItemKind::Wood => Sprite {
                 image: assets.wood.clone(),
                 custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE)),
@@ -327,9 +413,23 @@ pub fn sync_world_item_visuals(
                 custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE)),
                 ..default()
             },
+            ItemKind::Skull => Sprite {
+                image: assets.skull.clone(),
+                custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE * 1.2)),
+                ..default()
+            },
             ItemKind::Arrow => Sprite {
                 image: assets.arrow.clone(),
                 custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE * 0.95)),
+                ..default()
+            },
+            ItemKind::Dynamite => Sprite {
+                image: assets.dynamite.clone(),
+                texture_atlas: Some(TextureAtlas {
+                    layout: assets.dynamite_layout.clone(),
+                    index: 0,
+                }),
+                custom_size: Some(Vec2::splat(WORLD_ITEM_SIZE)),
                 ..default()
             },
             ItemKind::Hammer => Sprite {
@@ -370,6 +470,7 @@ pub fn despawn_empty_world_items(
 
 pub fn npc_pickup_world_items(
     mut commands: Commands,
+    mut audio_events: MessageWriter<GameplayAudioEvent>,
     mut npcs: Query<(Entity, &Transform, &InventoryCollector, &mut Inventory), With<Npc>>,
     mut items: Query<(Entity, &Transform, &mut ItemStack), With<WorldItem>>,
 ) {
@@ -404,6 +505,9 @@ pub fn npc_pickup_world_items(
         }
 
         stack.amount = leftover;
+        if stack.kind == ItemKind::Gold {
+            audio_events.write(GameplayAudioEvent::Coins);
+        }
         if leftover == 0 {
             commands
                 .entity(npc_entity)
@@ -413,11 +517,12 @@ pub fn npc_pickup_world_items(
 }
 
 pub fn transfer_npc_inventory_to_stockpiles(
-    mut npcs: Query<(&PlayerId, &mut Inventory), With<Npc>>,
+    mut audio_events: MessageWriter<GameplayAudioEvent>,
+    mut npcs: Query<(&PlayerId, &mut Inventory, Option<&Hunger>), With<Npc>>,
     castles: Query<(&PlayerId, &Building, &BuildingLevel), With<Building>>,
     mut players: Query<(&PlayerId, &mut Stockpile), With<Player>>,
 ) {
-    for (owner, mut inventory) in &mut npcs {
+    for (owner, mut inventory, hunger) in &mut npcs {
         if inventory.stacks.is_empty() {
             continue;
         }
@@ -432,40 +537,70 @@ pub fn transfer_npc_inventory_to_stockpiles(
         } else {
             castle_storage_capacity(castle_level)
         };
+        let food_reserve = hunger
+            .map(|hunger| if hunger.food < Hunger::MAX { 1 } else { 0 })
+            .unwrap_or(0);
+        let mut reserved_food = food_reserve;
         let mut remaining = Vec::new();
+        let mut transferred_gold = false;
         for stack in inventory.stacks.drain(..) {
             match stack.kind {
-                ItemKind::Food => transfer_into_capped_resource(
-                    &mut stockpile.food,
-                    stockpile_cap,
-                    stack,
-                    &mut remaining,
-                ),
+                ItemKind::Food => {
+                    let reserve_here = reserved_food.min(stack.amount);
+                    reserved_food -= reserve_here;
+                    let transferable = stack.amount.saturating_sub(reserve_here);
+                    if transferable > 0 {
+                        transfer_into_capped_resource(
+                            &mut stockpile.food,
+                            stockpile_cap,
+                            ItemStack::new(stack.kind, transferable),
+                            &mut remaining,
+                            None,
+                        );
+                    }
+                    if reserve_here > 0 {
+                        remaining.push(ItemStack::new(stack.kind, reserve_here));
+                    }
+                }
+                ItemKind::CarrotSapling
+                | ItemKind::EggplantSapling
+                | ItemKind::PumpkinSapling
+                | ItemKind::TomatoSapling
+                | ItemKind::PepperSapling
+                | ItemKind::CabbageSapling
+                | ItemKind::LettuceSapling => remaining.push(stack),
                 ItemKind::Wood => transfer_into_capped_resource(
                     &mut stockpile.wood,
                     stockpile_cap,
                     stack,
                     &mut remaining,
+                    None,
                 ),
                 ItemKind::Stone => transfer_into_capped_resource(
                     &mut stockpile.stone,
                     stockpile_cap,
                     stack,
                     &mut remaining,
+                    None,
                 ),
                 ItemKind::Gold => transfer_into_capped_resource(
                     &mut stockpile.gold,
                     stockpile_cap,
                     stack,
                     &mut remaining,
+                    Some(&mut transferred_gold),
                 ),
-                ItemKind::Arrow => remaining.push(stack),
+                ItemKind::Skull => remaining.push(stack),
+                ItemKind::Arrow | ItemKind::Dynamite => remaining.push(stack),
                 ItemKind::Hammer | ItemKind::Axe | ItemKind::Sword | ItemKind::Pickaxe => {
                     remaining.push(stack);
                 }
             }
         }
         inventory.stacks = remaining;
+        if transferred_gold {
+            audio_events.write(GameplayAudioEvent::Coins);
+        }
     }
 }
 
@@ -474,10 +609,16 @@ fn transfer_into_capped_resource(
     cap: u32,
     stack: ItemStack,
     remaining: &mut Vec<ItemStack>,
+    transferred_any: Option<&mut bool>,
 ) {
     let free = cap.saturating_sub(*current);
     let moved = stack.amount.min(free);
     *current += moved;
+    if moved > 0
+        && let Some(transferred_any) = transferred_any
+    {
+        *transferred_any = true;
+    }
     let leftover = stack.amount.saturating_sub(moved);
     if leftover > 0 {
         remaining.push(ItemStack::new(stack.kind, leftover));

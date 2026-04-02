@@ -7,11 +7,9 @@ use sheep::MoverOccupancy;
 
 use crate::{
     gatherables::{WoodSource, WoodSourceKind},
-    map::{
-        CELL_SIZE, MapRootEntity, TileKind, TileMap, YSort, all_tiles_within_are,
-        cell_center_local, grass_cells,
-    },
+    map::{CELL_SIZE, MapRootEntity, TileMap, WorldSeedCandidates, YSort, cell_center_local},
     map_procgen::MapGenConfig,
+    save_game::PlayingFromSave,
 };
 
 const TREE_FRAME_WIDTH: f32 = 192.0;
@@ -27,9 +25,8 @@ const STUMP_WORLD_WIDTH: f32 = CELL_SIZE.x * 1.2;
 const TREE_ANIM_SEQUENCE: [usize; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1];
 const TREE_ANIM_FPS_MIN: f32 = 3.5;
 const TREE_ANIM_FPS_MAX: f32 = 5.0;
-const TREE_CLEARANCE_RADIUS: i32 = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum TreeVariant {
     Tree1,
     Tree2,
@@ -78,9 +75,10 @@ impl TreeVariant {
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Tree {
-    variant: TreeVariant,
-    frame: usize,
-    anim_step: usize,
+    pub cell: IVec2,
+    pub(crate) variant: TreeVariant,
+    pub(crate) frame: usize,
+    pub(crate) anim_step: usize,
 }
 
 #[derive(Component)]
@@ -130,11 +128,13 @@ pub fn setup_trees(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
-    tilemap: Res<TileMap>,
+    _tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
     mover_occupancy: Res<MoverOccupancy>,
+    from_save: Res<PlayingFromSave>,
 ) {
     let assets = TreeAssets {
         tree_images: [
@@ -167,21 +167,20 @@ pub fn setup_trees(
     commands.insert_resource(assets);
 
     let mut blocked = std::collections::HashSet::new();
-    for cell in grass_cells(&tilemap) {
+    for &cell in &world_seed_candidates.tree_cells {
         if !mover_occupancy.is_free(cell) {
             blocked.insert(cell);
         }
     }
 
+    if from_save.0 {
+        return;
+    }
+
     let seed = map_gen.seed.unwrap_or(0xD3ADB33Fu64) ^ 0xA11CE55u64;
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut candidates = grass_cells(&tilemap);
-    candidates.retain(|cell| {
-        !blocked.contains(cell)
-            && all_tiles_within_are(&tilemap, *cell, TREE_CLEARANCE_RADIUS, |kind| {
-                kind == TileKind::Grass
-            })
-    });
+    let mut candidates = world_seed_candidates.tree_cells.clone();
+    candidates.retain(|cell| !blocked.contains(cell));
     candidates.shuffle(&mut rng);
 
     let desired = ((candidates.len() as f32) * TREE_DENSITY).round() as usize;
@@ -192,6 +191,37 @@ pub fn setup_trees(
     for cell in selected_cells {
         spawn_tree(&mut commands, map_root.0, &balance, &mut rng, cell);
     }
+}
+
+pub(crate) fn spawn_saved_tree(
+    commands: &mut Commands,
+    map_root: Entity,
+    cell: IVec2,
+    variant: TreeVariant,
+    frame: usize,
+    anim_step: usize,
+    wood_left: u32,
+    translation: Vec3,
+) -> Entity {
+    let tree = commands
+        .spawn((
+            Name::new(format!("Tree {cell:?}")),
+            Tree {
+                cell,
+                variant,
+                frame,
+                anim_step,
+            },
+            WoodSource::new(WoodSourceKind::Tree, wood_left),
+            TreeAnimation {
+                timer: Timer::from_seconds(1.0 / TREE_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+            },
+            YSort { base_z: 1.7 },
+            Transform::from_translation(translation),
+        ))
+        .id();
+    commands.entity(map_root).add_child(tree);
+    tree
 }
 
 fn spawn_tree(
@@ -220,6 +250,7 @@ fn spawn_tree(
         .spawn((
             Name::new(format!("Tree {cell:?}")),
             Tree {
+                cell,
                 variant,
                 frame,
                 anim_step: TREE_ANIM_SEQUENCE

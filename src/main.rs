@@ -1,12 +1,24 @@
 //! Минимальный Bevy 2D: типы тайлов, сетка и hover-подсветка.
 
+mod ai_decision_log;
 mod animals;
+mod asset_loading;
 mod balance;
+mod birds;
 mod buildings;
 mod bushes;
+mod cats;
 mod clouds;
 mod combat;
+mod cursor_theme;
+mod dialogue;
 mod ducks;
+mod faction_ai;
+mod factions;
+mod farming;
+mod firefly_lighting;
+mod fx;
+mod game_audio;
 mod gatherables;
 mod gold;
 mod hud;
@@ -14,102 +26,194 @@ mod inventory;
 mod map;
 mod map_camera;
 mod map_procgen;
+mod map_tilemap_render;
+mod match_setup;
+mod mice;
 mod navigation;
+mod new_game_setup;
+mod npc_ai;
+mod npc_balance;
+mod npc_emotes;
 mod npcs;
 mod resources;
 mod rocks;
+mod save_game;
+mod rats;
 mod sheep_bridge;
+mod settings_menu;
+mod start_menu;
+mod tiled_helpers;
 mod time_of_day;
 mod trees;
 mod ui_assets;
+mod ui_audio;
 mod vision;
 mod water_rocks;
+mod worldgen_loading;
 
-use balance::load_game_balance;
+use ai_decision_log::{AiDecisionLog, AiDecisionLogConfig};
 use animals::sync_animal_components;
+use asset_loading::{AppState, AssetLoadingPlugin, in_playing_state};
+use balance::load_game_balance;
 use bevy::{
     camera::{OrthographicProjection, ScalingMode},
     prelude::*,
+    remote::{http::RemoteHttpPlugin, RemotePlugin},
 };
+use bevy_ecs_tilemap::prelude::TilemapPlugin;
+use bevy_firefly::prelude::FireflyConfig;
+use bevy_kira_audio::prelude::AudioPlugin;
 use bevy_northstar::prelude::*;
+use bevy_vello::VelloPlugin;
+use big_brain::prelude::BigBrainPlugin;
+use pyri_tooltip::prelude::TooltipPlugin;
 use buildings::{
-    RequestConstructionSite, advance_building_fires, advance_building_upgrades, advance_construction_sites,
+    RequestConstructionSite, advance_building_fires, advance_building_upgrades,
+    advance_construction_sites, animate_campfires, animate_orc_towers,
     assign_archers_to_archery_ranges, assign_barracks_units, assign_npc_towers,
-    cancel_construction_placement,
-    cleanup_completed_building_upgrades, clear_invalid_selected_building,
-    handle_building_upgrade_button,
+    cancel_construction_placement, cleanup_completed_building_upgrades,
+    clear_invalid_selected_building, handle_building_upgrade_button,
     handle_request_construction_sites, place_construction_site_on_click,
-    restore_idle_building_visuals, select_building_on_click, setup_building_assets,
-    setup_building_hud, setup_construction_placement_ghost, setup_demo_building_sites,
-    sync_building_level_hp, sync_building_visuals, sync_construction_placement_ghost,
+    restore_idle_building_visuals, select_building_on_click, setup_building_hud,
+    setup_construction_placement_ghost, setup_world_ruins, sync_building_level_hp,
+    sync_building_visuals, sync_campfire_light_sources, sync_construction_placement_ghost,
     sync_tower_watch_bonus, train_npcs_at_archery_ranges, train_npcs_at_barracks,
     update_building_panel, update_building_upgrade_button_status, update_building_upgrade_visuals,
     update_construction_placement_preview,
 };
 
 use bushes::{animate_bushes, setup_bushes, sync_bush_visuals};
+use birds::BirdPlugin;
+use cats::CatPlugin;
 use clouds::{animate_cloud_shadows, animate_clouds, setup_clouds};
 use combat::{
-    DamageEvent, animate_arrow_projectiles, animate_damage_flash, animate_grounded_arrows,
-    animate_impact_fx, apply_damage, despawn_dead, ducks_peck_npcs, npc_ranged_attack_targets,
-    npcs_attack_animals, setup_combat_assets, sheep_ram_npcs, update_projectile_velocity_cache,
-    ProjectileVelocityCache,
+    DamageEvent, ProjectileVelocityCache, animate_arrow_projectiles, apply_damage, despawn_dead,
+    ducks_peck_npcs, npc_ranged_attack_targets, npcs_attack_animals, release_pending_tnt_throws,
+    sheep_ram_npcs, update_projectile_velocity_cache,
 };
+use cursor_theme::CursorThemePlugin;
+use dialogue::BreakpointDialoguePlugin;
 use ducks::{animate_ducks, float_ducks, setup_ducks, sync_duck_visuals};
-use gold::{animate_gold, setup_gold, sync_gold_visuals};
-use hud::{
-    ActorPanelState, DeveloperMode, FactionPanelState, HudPointerBlock, LocalPlayerId,
-    ResourceEditModalState, SelectedActor, animate_hud_gold_icon, clamp_actor_panel_tab,
-    clear_invalid_selected_actor, edit_resource_modal_keyboard, handle_actor_panel_tab_buttons,
-    handle_actor_schedule_buttons, handle_dev_mode_toggle, handle_faction_construction_buttons,
+use faction_ai::{
+    DescriptionAiRuntime, FactionAiConfig, FactionAiRuntime, apply_faction_ai_build_actions,
+    apply_faction_ai_schedules, apply_faction_ai_training_orders,
+    collect_description_ai_responses, collect_faction_ai_responses,
+    dispatch_faction_ai_requests, request_local_faction_description,
+    request_selected_actor_description, verify_faction_ai_service_available,
+};
+use farming::{
+    SelectedCrop, advance_crop_growth, assign_npc_farming_tasks, clear_invalid_selected_crop,
+    despawn_crops_inside_new_construction, dig_up_wild_crops, goblin_fish_from_shore,
+    harvest_mature_crops, plant_saplings_in_gardens, select_crop_on_click, setup_crop_hud,
+    setup_wild_crops, sprout_wild_crops_over_time, sync_crop_visuals, update_crop_panel,
+    water_garden_crops,
+};
+use firefly_lighting::BreakpointLightingPlugin;
+use fx::{animate_sprite_flash, animate_sprite_fx};
+use game_audio::GameAudioPlugin;
+use gold::{
+    SelectedGoldMine, animate_gold, clear_invalid_selected_gold_mine, restore_gold_mines,
+    select_gold_mine_on_click, setup_gold, setup_gold_hud, sync_gold_visuals,
+    update_gold_mine_panel,
+};
+use mice::MousePlugin;
+use hud::actor_panel::{
+    begin_actor_inventory_drag,
+    clamp_actor_panel_tab, clear_invalid_selected_actor, dismiss_npc_context_menu_on_world_click,
+    handle_actor_focus_camera_button, handle_actor_panel_tab_buttons, handle_actor_schedule_buttons,
+    handle_npc_context_menu_buttons, open_npc_context_menu_on_crop_click,
+    open_npc_context_menu_on_empty_cell_click, open_relation_edit_modal, select_actor_on_click,
+    release_actor_inventory_drag,
+    sync_actor_dialogue_button_visibility, sync_actor_focus_camera_button_visibility,
+    sync_actor_panel_body_visibility, sync_actor_panel_tab_styles,
+    sync_actor_relation_row_visibility, sync_actor_schedule_buttons, sync_npc_context_menu,
+    sync_actor_inventory_drag_preview_position,
+    update_actor_inventory_slots, update_actor_panel_preview, update_actor_panel_root,
+    update_actor_panel_texts, update_actor_relations_text,
+    ActorInventoryDragState,
+};
+use hud::faction_panel::{
+    clamp_faction_panel_to_window, handle_faction_construction_buttons,
     handle_faction_member_buttons,
     handle_faction_schedule_buttons as handle_faction_schedule_buttons_panel,
-    handle_faction_tab_buttons, handle_game_speed_buttons, handle_resource_edit_modal_buttons,
-    open_relation_edit_modal, open_resource_edit_modal, scroll_hud_panels, select_actor_on_click,
-    setup_hud, sync_actor_panel_body_visibility, sync_actor_panel_tab_styles,
-    sync_actor_relation_row_visibility, sync_actor_schedule_buttons,
-    sync_faction_construction_button_styles, sync_faction_diplomacy_row_visibility,
+    handle_faction_tab_buttons, sync_faction_construction_button_styles,
+    sync_faction_construction_button_visibility, sync_faction_diplomacy_row_visibility,
     sync_faction_member_row_visibility, sync_faction_panel_visibility,
-    sync_faction_schedule_buttons, sync_faction_tab_styles, sync_game_speed_buttons,
-    sync_resource_edit_modal, update_actor_panel_preview, update_actor_panel_root,
-    update_actor_panel_texts,
-    update_actor_relations_text, update_dev_mode_label, update_faction_diplomacy_rows,
-    update_faction_members_rows, update_faction_schedule_title, update_faction_title,
-    update_game_time_text, update_hud_hover, update_hud_resources,
+    sync_faction_schedule_buttons, sync_faction_tab_styles, update_faction_diplomacy_rows,
+    update_faction_description, update_faction_members_rows, update_faction_schedule_title,
+    update_faction_start_profile, update_faction_title,
+};
+use hud::resource_modal::{
+    edit_resource_modal_keyboard, handle_game_speed_buttons, handle_resource_edit_modal_buttons,
+    open_resource_edit_modal, sync_game_speed_button_visuals, sync_resource_edit_modal,
+};
+use hud::trade_modal::{
+    begin_trade_drag, handle_trade_modal_buttons, open_trade_modal_on_actor_click,
+    release_trade_drag, sync_trade_drag_preview_position, sync_trade_modal,
+    sync_trade_modal_controls,
+};
+use hud::{
+    ActorPanelState, DeveloperMode, FactionPanelState, HudPointerBlock, LocalPlayerId,
+    NpcContextMenuState, ResourceEditModalState, SelectedActor, TradeModalState,
+    animate_hud_gold_icon,
+    close_world_hud_on_escape,
+    handle_dev_mode_toggle, scroll_hud_panels, setup_hud, update_dev_mode_label,
+    update_game_time_text, update_hud_pointer_block, update_hud_resources,
+    update_tiny_swords_blue_buttons,
 };
 use inventory::{
-    despawn_empty_world_items, npc_pickup_world_items, setup_world_item_assets,
-    sync_equipped_tools_with_inventory, sync_world_item_names, sync_world_item_visuals,
-    transfer_npc_inventory_to_stockpiles,
+    despawn_empty_world_items, npc_pickup_world_items, sync_equipped_tools_with_inventory,
+    sync_world_item_names, sync_world_item_visuals, transfer_npc_inventory_to_stockpiles,
 };
 use map::{
-    map_camera_view, setup_tile_map, sync_day_night_overlay, sync_hover_highlight, sync_y_sort,
-    update_hovered_cell,
+    CELL_SIZE, GRID_CELLS, map_camera_view, setup_tile_map, sync_day_night_overlay,
+    sync_hover_highlight, sync_y_sort, update_hovered_cell, PendingTilemapOverride,
 };
 use map_camera::{MapNavigateCamera, map_camera_navigate};
 use map_procgen::MapGenConfig;
+use map_tilemap_render::apply_terrain_texture_filter;
 use navigation::{
-    advance_npc_motion, apply_npc_next_pos, rebuild_navigation_grid, request_npc_paths,
+    advance_npc_motion, clear_completed_manual_move_orders, collect_npc_waypoint_paths,
+    follow_npc_waypoint_paths, issue_manual_move_order, move_swimming_npcs_directly_to_nav_target,
+    rebuild_navigation_grid, request_npc_paths, setup_manual_move_order_marker,
     setup_navigation_grid, sync_archer_tactical_navigation_targets,
-    sync_lancer_tactical_navigation_targets, sync_npc_navigation_agents,
-    sync_npc_raid_navigation_targets, sync_npc_sleep_navigation_targets,
-    sync_sheep_navigation_agents,
+    sync_lancer_tactical_navigation_targets, sync_npc_farming_navigation_targets,
+    sync_npc_food_navigation_targets, sync_npc_free_time_navigation_targets,
+    sync_manual_move_order_marker, sync_npc_navigation_agents, sync_npc_raid_navigation_targets,
+    sync_npc_sleep_navigation_targets, sync_sheep_navigation_agents,
 };
-use npcs::{NpcAnimationPlugin, NpcBehaviorPlugin, NpcSupportPlugin, setup_npc_assets, setup_npcs};
+use npc_ai::NpcAiPlugin;
+use npc_emotes::{setup_npc_emote_assets, spawn_npc_emote_bubbles, sync_npc_emote_bubbles};
+use npcs::{
+    NpcAnimationPlugin, NpcBehaviorPlugin, NpcMemoryEvent, NpcSupportPlugin, setup_npc_assets,
+};
 use resources::{
-    clamp_stockpiles_to_castle_capacity, refresh_faction_power, setup_players,
-    trade_between_factions,
+    drift_relationships_toward_baselines,
+    clamp_stockpiles_to_castle_capacity, refresh_faction_power, setup_faction_starts,
+    setup_players, trade_between_factions,
 };
 use rocks::{setup_rocks, sync_rock_visuals};
-use sheep::SheepPlugin;
-use sheep_bridge::setup_sheep_world;
+use rats::RatPlugin;
+use sheep::{SheepGridLayout, SheepPlugin};
+use sheep_bridge::{setup_sheep_world, sync_sheep_terrain_bridge};
+use new_game_setup::NewGameSetupPlugin;
+use save_game::{
+    apply_pending_save_globals, apply_pending_save_players, run_if_loading_from_save,
+    restore_saved_world_finalize_phase, restore_saved_world_populate_phase,
+    run_if_not_loading_from_save, save_game_hotkey, spawn_world_from_save,
+    sync_tilemap_override_from_pending_payload, PendingSavePayload, PlayingFromSave,
+};
+use settings_menu::SettingsMenuPlugin;
+use start_menu::{apply_start_menu_game_context, StartMenuPlugin};
+use tiled_helpers::BreakpointTiledPlugin;
 use time_of_day::{GameClock, GameSpeedPreset, advance_game_clock, apply_game_speed};
 use trees::{animate_trees, setup_trees, sync_tree_visuals};
-use ui_assets::setup_ui_assets;
+use ui_audio::UiAudioPlugin;
 use vision::{
     HoveredActor, clear_invalid_hovered_actor, draw_hovered_actor_vision, update_hovered_actor,
 };
 use water_rocks::{animate_water_rocks, setup_water_rocks, sync_water_rock_visuals};
+use worldgen_loading::WorldgenLoadingPlugin;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum UpdatePhase {
@@ -121,29 +225,134 @@ enum UpdatePhase {
     Ui,
 }
 
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeferredStartupPhase {
+    PopulateWorld,
+    FinalizeWorld,
+    Done,
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DeferredStartup {
+    phase: DeferredStartupPhase,
+}
+
+fn deferred_populate_world_phase(startup: Option<Res<DeferredStartup>>) -> bool {
+    matches!(
+        startup.as_deref(),
+        Some(DeferredStartup {
+            phase: DeferredStartupPhase::PopulateWorld,
+        })
+    )
+}
+
+fn deferred_finalize_world_phase(startup: Option<Res<DeferredStartup>>) -> bool {
+    matches!(
+        startup.as_deref(),
+        Some(DeferredStartup {
+            phase: DeferredStartupPhase::FinalizeWorld,
+        })
+    )
+}
+
+fn begin_deferred_startup(mut commands: Commands, from_save: Res<PlayingFromSave>) {
+    commands.insert_resource(DeferredStartup {
+        phase: DeferredStartupPhase::PopulateWorld,
+    });
+    let _ = from_save;
+}
+
+fn advance_to_finalize_world_phase(mut startup: ResMut<DeferredStartup>) {
+    startup.phase = DeferredStartupPhase::FinalizeWorld;
+}
+
+fn finish_deferred_startup(mut startup: ResMut<DeferredStartup>, mut commands: Commands) {
+    startup.phase = DeferredStartupPhase::Done;
+    commands.insert_resource(PlayingFromSave(false));
+}
+
+fn reset_save_session_resources(mut commands: Commands) {
+    commands.insert_resource(PendingSavePayload(None));
+    commands.insert_resource(PlayingFromSave(false));
+    commands.insert_resource(PendingTilemapOverride::default());
+}
+
 fn main() -> AppExit {
     let game_balance = load_game_balance();
+    let faction_ai_config = FactionAiConfig::default();
+
+    if let Err(err) = verify_faction_ai_service_available(&faction_ai_config) {
+        eprintln!(
+            "Faction AI planner service is required at {} but is not available: {}",
+            faction_ai_config.service_url, err
+        );
+        return AppExit::error();
+    }
 
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.04, 0.05, 0.07)))
         .insert_resource(game_balance)
         .insert_resource(MapGenConfig::default())
+        .insert_resource(faction_ai_config)
         .init_resource::<LocalPlayerId>()
         .init_resource::<DeveloperMode>()
         .init_resource::<GameClock>()
         .init_resource::<GameSpeedPreset>()
         .init_resource::<ResourceEditModalState>()
+        .init_resource::<TradeModalState>()
+        .init_resource::<NpcContextMenuState>()
         .init_resource::<SelectedActor>()
         .init_resource::<HoveredActor>()
         .init_resource::<ActorPanelState>()
+        .init_resource::<ActorInventoryDragState>()
         .init_resource::<FactionPanelState>()
         .init_resource::<HudPointerBlock>()
+        .init_resource::<PendingSavePayload>()
+        .init_resource::<PlayingFromSave>()
+        .init_resource::<PendingTilemapOverride>()
         .init_resource::<ProjectileVelocityCache>()
+        .init_resource::<SelectedGoldMine>()
+        .init_resource::<SelectedCrop>()
+        .init_resource::<map::HoveredCell>()
+        .insert_resource(SheepGridLayout {
+            grid_cells: GRID_CELLS,
+            cell_size: CELL_SIZE,
+        })
+        .init_resource::<FactionAiRuntime>()
+        .init_resource::<DescriptionAiRuntime>()
+        .insert_resource(AiDecisionLogConfig::default())
+        .init_resource::<AiDecisionLog>()
         .add_plugins(DefaultPlugins)
+        .add_plugins(bevy_mod_debugdump::CommandLineArgs)
+        // Bevy Remote Protocol: POST JSON-RPC на http://127.0.0.1:15702/ (см. bevy::remote::http::DEFAULT_*)
+        .add_plugins(RemotePlugin::default())
+        .add_plugins(RemoteHttpPlugin::default())
+        .add_plugins(VelloPlugin::default())
+        .add_plugins(TooltipPlugin::default())
+        .add_plugins(AudioPlugin)
+        .add_plugins(AssetLoadingPlugin)
+        .add_plugins(StartMenuPlugin)
+        .add_plugins(SettingsMenuPlugin)
+        .add_plugins(NewGameSetupPlugin)
+        .add_plugins(WorldgenLoadingPlugin)
+        .add_plugins(CursorThemePlugin)
+        .add_plugins(BirdPlugin)
+        .add_plugins(CatPlugin)
+        .add_plugins(RatPlugin)
+        .add_plugins(MousePlugin)
+        .add_plugins(TilemapPlugin)
+        .add_plugins(BreakpointLightingPlugin)
+        .add_plugins(BreakpointTiledPlugin)
+        .add_plugins(BreakpointDialoguePlugin)
+        .add_plugins(GameAudioPlugin)
+        .add_plugins(UiAudioPlugin)
+        .add_plugins(BigBrainPlugin::new(PreUpdate))
         .add_plugins(NorthstarPlugin::<CardinalNeighborhood>::default())
         .add_plugins(SheepPlugin)
+        .add_plugins(NpcAiPlugin)
         .add_plugins((NpcAnimationPlugin, NpcBehaviorPlugin, NpcSupportPlugin))
         .add_message::<DamageEvent>()
+        .add_message::<NpcMemoryEvent>()
         .add_message::<RequestConstructionSite>()
         .configure_sets(
             Update,
@@ -157,42 +366,124 @@ fn main() -> AppExit {
             )
                 .chain(),
         )
-        .add_systems(Startup, (setup_players, setup_tile_map, setup_camera))
-        .add_systems(Startup, setup_ui_assets.after(setup_camera))
-        .add_systems(Startup, setup_building_assets.after(setup_camera))
-        .add_systems(Startup, setup_combat_assets.after(setup_camera))
-        .add_systems(Startup, setup_npc_assets.after(setup_camera))
-        .add_systems(Startup, setup_navigation_grid.after(map::setup_tile_map))
         .add_systems(
-            Startup,
-            setup_construction_placement_ghost.after(setup_building_assets),
-        )
-        .add_systems(Startup, setup_world_item_assets.after(setup_camera))
-        .add_systems(
-            Startup,
-            setup_hud.after(setup_players).after(setup_ui_assets),
+            Update,
+            update_hud_pointer_block
+                .before(UpdatePhase::Animate)
+                .run_if(in_playing_state),
         )
         .add_systems(
-            Startup,
-            setup_building_hud.after(setup_hud).after(setup_ui_assets),
+            PreUpdate,
+            apply_terrain_texture_filter.run_if(in_playing_state),
         )
         .add_systems(
-            Startup,
-            setup_npcs.after(map::setup_tile_map).after(setup_npc_assets),
+            OnEnter(AppState::Playing),
+            (
+                setup_players,
+                apply_pending_save_globals.after(setup_players),
+                apply_pending_save_players.after(apply_pending_save_globals),
+                sync_tilemap_override_from_pending_payload.after(apply_pending_save_players),
+                setup_tile_map.after(sync_tilemap_override_from_pending_payload),
+                setup_camera.after(setup_tile_map),
+                setup_npc_assets.after(setup_camera),
+                setup_npc_emote_assets.after(setup_npc_assets),
+            ),
         )
-        .add_systems(Startup, setup_rocks.after(map::setup_tile_map))
-        .add_systems(Startup, setup_gold.after(map::setup_tile_map))
-        .add_systems(Startup, setup_water_rocks.after(map::setup_tile_map))
-        .add_systems(Startup, setup_ducks.after(map::setup_tile_map))
-        .add_systems(Startup, setup_trees.after(npcs::setup_npcs))
-        .add_systems(Startup, setup_bushes.after(trees::setup_trees))
-        .add_systems(Startup, setup_clouds.after(map::setup_tile_map))
-        .add_systems(Startup, setup_sheep_world.after(trees::setup_trees))
         .add_systems(
-            Startup,
-            setup_demo_building_sites
-                .after(setup_sheep_world)
-                .after(setup_building_assets),
+            OnEnter(AppState::Playing),
+            (
+                setup_navigation_grid.after(setup_npc_emote_assets),
+                setup_manual_move_order_marker.after(setup_navigation_grid),
+                setup_construction_placement_ghost.after(setup_navigation_grid),
+                setup_hud.after(setup_construction_placement_ghost),
+                setup_crop_hud.after(setup_hud),
+                setup_gold_hud.after(setup_crop_hud),
+                setup_building_hud.after(setup_gold_hud),
+                (
+                    setup_faction_starts
+                        .run_if(run_if_not_loading_from_save),
+                    spawn_world_from_save.run_if(run_if_loading_from_save),
+                    begin_deferred_startup,
+                )
+                    .chain()
+                    .after(setup_building_hud),
+                apply_start_menu_game_context.after(begin_deferred_startup),
+            ),
+        )
+        .add_systems(
+            OnExit(AppState::Playing),
+            reset_save_session_resources,
+        )
+        .add_systems(
+            Update,
+            save_game_hotkey
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            PreUpdate,
+            sync_sheep_terrain_bridge.run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            (
+                setup_rocks,
+                setup_gold,
+                setup_water_rocks,
+                setup_ducks,
+                setup_trees,
+                setup_bushes,
+                advance_to_finalize_world_phase,
+            )
+                .chain()
+                .run_if(in_playing_state)
+                .run_if(run_if_not_loading_from_save)
+                .run_if(deferred_populate_world_phase),
+        )
+        .add_systems(
+            Update,
+            (
+                setup_rocks,
+                setup_gold,
+                setup_water_rocks,
+                setup_ducks,
+                setup_trees,
+                setup_bushes,
+                restore_saved_world_populate_phase,
+                advance_to_finalize_world_phase,
+            )
+                .chain()
+                .run_if(in_playing_state)
+                .run_if(run_if_loading_from_save)
+                .run_if(deferred_populate_world_phase),
+        )
+        .add_systems(
+            Update,
+            (
+                setup_wild_crops,
+                setup_clouds,
+                setup_sheep_world,
+                setup_world_ruins,
+                finish_deferred_startup,
+            )
+                .chain()
+                .run_if(in_playing_state)
+                .run_if(run_if_not_loading_from_save)
+                .run_if(deferred_finalize_world_phase),
+        )
+        .add_systems(
+            Update,
+            (
+                setup_wild_crops,
+                setup_clouds,
+                setup_sheep_world,
+                setup_world_ruins,
+                restore_saved_world_finalize_phase,
+                finish_deferred_startup,
+            )
+                .chain()
+                .run_if(in_playing_state)
+                .run_if(run_if_loading_from_save)
+                .run_if(deferred_finalize_world_phase),
         )
         .add_systems(
             Update,
@@ -207,17 +498,30 @@ fn main() -> AppExit {
                 animate_trees,
                 animate_bushes,
                 animate_arrow_projectiles,
-                animate_grounded_arrows,
-                animate_impact_fx,
+                animate_sprite_flash,
+                animate_sprite_fx,
+                animate_campfires,
+                animate_orc_towers,
+                sync_campfire_light_sources,
+                sync_npc_emote_bubbles,
                 animate_hud_gold_icon,
                 advance_game_clock,
                 apply_game_speed,
             )
-                .in_set(UpdatePhase::Animate),
+                .in_set(UpdatePhase::Animate)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
             (
+                dispatch_faction_ai_requests,
+                collect_faction_ai_responses,
+                request_local_faction_description,
+                request_selected_actor_description,
+                collect_description_ai_responses,
+                apply_faction_ai_build_actions,
+                apply_faction_ai_schedules,
+                apply_faction_ai_training_orders,
                 assign_archers_to_archery_ranges,
                 assign_barracks_units,
                 assign_npc_towers,
@@ -227,25 +531,42 @@ fn main() -> AppExit {
                 sync_equipped_tools_with_inventory,
                 sync_tower_watch_bonus,
                 update_projectile_velocity_cache,
+                spawn_npc_emote_bubbles,
             )
                 .chain()
-                .in_set(UpdatePhase::Build),
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
             (
                 rebuild_navigation_grid,
+                clear_completed_manual_move_orders,
                 sync_npc_sleep_navigation_targets,
+                sync_npc_food_navigation_targets,
+                sync_npc_free_time_navigation_targets,
+                assign_npc_farming_tasks,
+                sync_npc_farming_navigation_targets,
                 sync_npc_raid_navigation_targets,
                 sync_archer_tactical_navigation_targets,
                 sync_lancer_tactical_navigation_targets,
+                move_swimming_npcs_directly_to_nav_target,
                 request_npc_paths,
                 advance_npc_motion,
-                apply_npc_next_pos,
+                follow_npc_waypoint_paths,
                 cancel_construction_placement,
             )
                 .chain()
-                .in_set(UpdatePhase::Build),
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            collect_npc_waypoint_paths
+                .after(PathingSet)
+                .before(follow_npc_waypoint_paths)
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
@@ -258,13 +579,29 @@ fn main() -> AppExit {
                 update_building_upgrade_visuals,
                 restore_idle_building_visuals,
                 refresh_faction_power,
+                drift_relationships_toward_baselines,
                 clamp_stockpiles_to_castle_capacity,
                 train_npcs_at_archery_ranges,
                 train_npcs_at_barracks,
                 advance_building_fires,
+                restore_gold_mines,
+                advance_crop_growth,
+                harvest_mature_crops,
+                dig_up_wild_crops,
+                plant_saplings_in_gardens,
+                sprout_wild_crops_over_time,
+                despawn_crops_inside_new_construction,
             )
                 .chain()
-                .in_set(UpdatePhase::Build),
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            (water_garden_crops, goblin_fish_from_shore)
+                .chain()
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
@@ -272,13 +609,14 @@ fn main() -> AppExit {
                 ducks_peck_npcs,
                 sheep_ram_npcs,
                 npcs_attack_animals,
+                release_pending_tnt_throws,
                 npc_ranged_attack_targets,
                 apply_damage,
-                animate_damage_flash,
                 despawn_dead,
             )
                 .chain()
-                .in_set(UpdatePhase::Combat),
+                .in_set(UpdatePhase::Combat)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
@@ -291,7 +629,8 @@ fn main() -> AppExit {
                 despawn_empty_world_items,
             )
                 .chain()
-                .in_set(UpdatePhase::Loot),
+                .in_set(UpdatePhase::Loot)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
@@ -302,6 +641,7 @@ fn main() -> AppExit {
                 sync_water_rock_visuals,
                 sync_tree_visuals,
                 sync_bush_visuals,
+                sync_crop_visuals,
                 sync_building_visuals,
                 sync_y_sort,
                 sync_day_night_overlay,
@@ -309,48 +649,81 @@ fn main() -> AppExit {
                 update_construction_placement_preview,
                 place_construction_site_on_click,
                 update_hovered_actor,
-                clear_invalid_selected_actor,
-                clear_invalid_selected_building,
-                clear_invalid_hovered_actor,
-                select_actor_on_click,
-                select_building_on_click,
+                sync_manual_move_order_marker,
                 sync_hover_highlight,
                 draw_hovered_actor_vision,
             )
                 .chain()
-                .in_set(UpdatePhase::Visuals),
-        )
-        .add_systems(
-            Update,
-            sync_construction_placement_ghost.in_set(UpdatePhase::Visuals),
+                .in_set(UpdatePhase::Visuals)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
             (
-                update_hud_hover,
+                close_world_hud_on_escape,
+                clear_invalid_selected_actor,
+                clear_invalid_selected_crop,
+                clear_invalid_selected_gold_mine,
+                clear_invalid_selected_building,
+                clear_invalid_hovered_actor,
+                dismiss_npc_context_menu_on_world_click,
+                issue_manual_move_order,
+                open_npc_context_menu_on_crop_click,
+                open_npc_context_menu_on_empty_cell_click,
+                open_trade_modal_on_actor_click,
+                select_crop_on_click,
+                select_gold_mine_on_click,
+                select_actor_on_click,
+                select_building_on_click,
+            )
+                .chain()
+                .in_set(UpdatePhase::Visuals)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_construction_placement_ghost
+                .in_set(UpdatePhase::Visuals)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            (
+                update_tiny_swords_blue_buttons,
                 scroll_hud_panels,
+                clamp_faction_panel_to_window,
                 handle_dev_mode_toggle,
                 handle_game_speed_buttons,
                 update_dev_mode_label,
                 update_game_time_text,
-                sync_game_speed_buttons,
+                sync_game_speed_button_visuals,
                 open_resource_edit_modal,
                 open_relation_edit_modal,
                 edit_resource_modal_keyboard,
                 sync_resource_edit_modal,
                 handle_resource_edit_modal_buttons,
+                sync_trade_modal,
+                sync_trade_modal_controls,
+                begin_trade_drag,
+                release_trade_drag,
+                sync_trade_drag_preview_position,
+                handle_trade_modal_buttons,
             )
-                .in_set(UpdatePhase::Ui),
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
             (
                 update_faction_title,
+                update_faction_start_profile,
+                update_faction_description,
                 handle_faction_tab_buttons,
                 sync_faction_tab_styles,
                 sync_faction_panel_visibility,
                 handle_faction_construction_buttons,
                 sync_faction_construction_button_styles,
+                sync_faction_construction_button_visibility,
                 update_faction_members_rows,
                 sync_faction_member_row_visibility,
                 handle_faction_member_buttons,
@@ -360,40 +733,164 @@ fn main() -> AppExit {
                 update_faction_diplomacy_rows,
                 sync_faction_diplomacy_row_visibility,
             )
-                .in_set(UpdatePhase::Ui),
-        )
-        .add_systems(Update, update_hud_resources.in_set(UpdatePhase::Ui))
-        .add_systems(
-            Update,
-            handle_actor_panel_tab_buttons.in_set(UpdatePhase::Ui),
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
-            handle_actor_schedule_buttons.in_set(UpdatePhase::Ui),
-        )
-        .add_systems(Update, clamp_actor_panel_tab.in_set(UpdatePhase::Ui))
-        .add_systems(Update, sync_actor_panel_tab_styles.in_set(UpdatePhase::Ui))
-        .add_systems(Update, sync_actor_schedule_buttons.in_set(UpdatePhase::Ui))
-        .add_systems(Update, update_actor_panel_root.in_set(UpdatePhase::Ui))
-        .add_systems(Update, update_actor_panel_preview.in_set(UpdatePhase::Ui))
-        .add_systems(Update, update_actor_panel_texts.in_set(UpdatePhase::Ui))
-        .add_systems(
-            Update,
-            sync_actor_panel_body_visibility.in_set(UpdatePhase::Ui),
-        )
-        .add_systems(Update, update_actor_relations_text.in_set(UpdatePhase::Ui))
-        .add_systems(
-            Update,
-            sync_actor_relation_row_visibility.in_set(UpdatePhase::Ui),
-        )
-        .add_systems(Update, update_building_panel.in_set(UpdatePhase::Ui))
-        .add_systems(
-            Update,
-            update_building_upgrade_button_status.in_set(UpdatePhase::Ui),
+            update_hud_resources
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
-            handle_building_upgrade_button.in_set(UpdatePhase::Ui),
+            handle_actor_panel_tab_buttons
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            handle_actor_schedule_buttons
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            clamp_actor_panel_tab
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_panel_tab_styles
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_schedule_buttons
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_actor_panel_root
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_actor_panel_preview
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_actor_panel_texts
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_actor_inventory_slots
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            begin_actor_inventory_drag
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            release_actor_inventory_drag
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_inventory_drag_preview_position
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_dialogue_button_visibility
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_focus_camera_button_visibility
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_npc_context_menu
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_panel_body_visibility
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_actor_relations_text
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            sync_actor_relation_row_visibility
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            handle_npc_context_menu_buttons
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            handle_actor_focus_camera_button
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_building_panel
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_crop_panel
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_gold_mine_panel
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            update_building_upgrade_button_status
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
+            handle_building_upgrade_button
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_state),
         )
         .run()
 }
@@ -402,8 +899,10 @@ fn setup_camera(mut commands: Commands) {
     let (center, size) = map_camera_view();
     commands.spawn((
         Camera2d,
+        FireflyConfig::default(),
         MapNavigateCamera {
             target_scale: 1.0,
+            target_position: None,
             zoom_velocity: 0.0,
             zoom_anchor_viewport: size * 0.5,
             zoom_anchor_world: Some(center),

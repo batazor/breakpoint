@@ -6,8 +6,11 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{
     gatherables::{StoneSource, StoneSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, YSort, cell_center_local},
+    map::{
+        CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, YSort, cell_center_local,
+    },
     map_procgen::MapGenConfig,
+    save_game::PlayingFromSave,
 };
 
 const ROCK_DENSITY: f32 = 0.018;
@@ -16,8 +19,8 @@ const ROCK_WORLD_WIDTH: f32 = CELL_SIZE.x * 1.15;
 const ROCK_MAX_PER_CELL: usize = 2;
 const ROCK_SEARCH_RADIUS: i32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RockVariant {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum RockVariant {
     Rock1,
     Rock2,
     Rock3,
@@ -37,7 +40,8 @@ impl RockVariant {
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Rock {
-    variant: RockVariant,
+    pub cell: IVec2,
+    pub(crate) variant: RockVariant,
 }
 
 #[derive(Resource)]
@@ -60,9 +64,11 @@ pub fn setup_rocks(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
+    from_save: Res<PlayingFromSave>,
 ) {
     let assets = RockAssets {
         images: [
@@ -74,36 +80,34 @@ pub fn setup_rocks(
     };
     commands.insert_resource(assets);
 
+    if from_save.0 {
+        return;
+    }
+
     let seed = map_gen.seed.unwrap_or(0xD3ADB33Fu64) ^ 0x50AA_11E5u64;
     let mut rng = StdRng::seed_from_u64(seed);
     let mut candidates: Vec<(f32, IVec2, usize)> = Vec::new();
 
-    for y in 0..tilemap.height as i32 {
-        for x in 0..tilemap.width as i32 {
-            let cell = IVec2::new(x, y);
-            let Some(kind) = tilemap.get(cell) else {
-                continue;
-            };
-            if !is_land_tile(kind) {
-                continue;
-            }
+    for &cell in &world_seed_candidates.rock_cells {
+        let Some(kind) = tilemap.get(cell) else {
+            continue;
+        };
 
-            let terrain_score = terrain_rock_score(&tilemap, cell, ROCK_SEARCH_RADIUS);
-            if terrain_score <= 0.0 {
-                continue;
-            }
-
-            let base_score = terrain_score
-                * base_tile_weight(kind)
-                * rng.random_range(0.75..=1.25)
-                * local_noise(seed, cell);
-
-            candidates.push((base_score, cell, 0));
-
-            let secondary_score =
-                base_score * rng.random_range(0.42..=0.68) * (0.75 + terrain_score * 0.35);
-            candidates.push((secondary_score, cell, 1));
+        let terrain_score = terrain_rock_score(&tilemap, cell, ROCK_SEARCH_RADIUS);
+        if terrain_score <= 0.0 {
+            continue;
         }
+
+        let base_score = terrain_score
+            * base_tile_weight(kind)
+            * rng.random_range(0.75..=1.25)
+            * local_noise(seed, cell);
+
+        candidates.push((base_score, cell, 0));
+
+        let secondary_score =
+            base_score * rng.random_range(0.42..=0.68) * (0.75 + terrain_score * 0.35);
+        candidates.push((secondary_score, cell, 1));
     }
 
     candidates.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
@@ -117,6 +121,27 @@ pub fn setup_rocks(
         }
         spawn_rock(&mut commands, map_root.0, &balance, &mut rng, cell, slot);
     }
+}
+
+pub(crate) fn spawn_saved_rock(
+    commands: &mut Commands,
+    map_root: Entity,
+    cell: IVec2,
+    variant: RockVariant,
+    stone_left: u32,
+    translation: Vec3,
+) -> Entity {
+    let rock = commands
+        .spawn((
+            Name::new(format!("Rock {cell:?}")),
+            Rock { cell, variant },
+            StoneSource::new(StoneSourceKind::Rock, stone_left),
+            YSort { base_z: 1.66 },
+            Transform::from_translation(translation),
+        ))
+        .id();
+    commands.entity(map_root).add_child(rock);
+    rock
 }
 
 fn spawn_rock(
@@ -148,7 +173,7 @@ fn spawn_rock(
     let rock = commands
         .spawn((
             Name::new(format!("Rock {cell:?}")),
-            Rock { variant },
+            Rock { cell, variant },
             StoneSource::new(StoneSourceKind::Rock, stone_left),
             YSort { base_z: 1.66 },
             Transform::from_translation(translation.extend(1.0)),

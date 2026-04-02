@@ -103,6 +103,14 @@ pub fn draw_hovered_actor_vision(
         Color::srgba(1.0, 0.84, 0.35, 0.95)
     } else if matches!(animal_kind, Some(AnimalKind::Duck)) {
         Color::srgba(0.55, 0.92, 1.0, 0.95)
+    } else if matches!(animal_kind, Some(AnimalKind::Cat)) {
+        Color::srgba(1.0, 0.76, 0.46, 0.95)
+    } else if matches!(animal_kind, Some(AnimalKind::Rat)) {
+        Color::srgba(0.82, 0.76, 0.66, 0.95)
+    } else if matches!(animal_kind, Some(AnimalKind::Mouse)) {
+        Color::srgba(0.74, 0.84, 0.92, 0.95)
+    } else if matches!(animal_kind, Some(AnimalKind::Bird)) {
+        Color::srgba(0.98, 0.92, 0.56, 0.95)
     } else if matches!(animal_kind, Some(AnimalKind::Sheep)) {
         Color::srgba(0.78, 1.0, 0.72, 0.95)
     } else {

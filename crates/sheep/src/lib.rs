@@ -1,5 +1,6 @@
 //! Овца: Bevy-плагин, спрайт-листы Idle / Move / Grazing и utility-AI на `big-brain`.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 use big_brain::prelude::*;
@@ -32,6 +33,8 @@ const SHEEP_WOBBLE_TWEEN_SECS: f32 = 0.55;
 const SHEEP_WOBBLE_HOLD_MIN: f32 = 0.8;
 const SHEEP_WOBBLE_HOLD_MAX: f32 = 1.9;
 const SHEEP_FLOCK_RADIUS: i32 = 3;
+const SHEEP_NPC_AVOID_RADIUS: i32 = 5;
+const SHEEP_NPC_PANIC_RADIUS: i32 = 2;
 
 // --- Terrain bridge ---
 
@@ -82,6 +85,11 @@ impl MoverOccupancy {
 
     pub fn try_occupy(&mut self, cell: IVec2) -> bool {
         self.occupied.insert(cell)
+    }
+
+    /// Занять клетку при загрузке сохранения (перезапись, если уже занята).
+    pub fn force_occupy(&mut self, cell: IVec2) {
+        self.occupied.insert(cell);
     }
 
     pub fn move_occupant(&mut self, from: IVec2, to: IVec2) -> bool {
@@ -220,8 +228,7 @@ pub struct SheepPlugin;
 
 impl Plugin for SheepPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(BigBrainPlugin::new(PreUpdate))
-            .init_resource::<MoverOccupancy>()
+        app.init_resource::<MoverOccupancy>()
             .init_resource::<SheepSpawnPending>()
             .init_resource::<SheepSpriteKit>()
             .add_systems(Update, (sheep_prepare_assets, sheep_spawn).chain())
@@ -379,9 +386,14 @@ fn sheep_spawn(
                         .picker(FirstToScore { threshold: 0.8 })
                         .when(
                             WantGraze,
-                            GrazeAction {
-                                graze_secs: GRAZE_SECS,
-                            },
+                            Steps::build()
+                                .label("SheepMoveAndGraze")
+                                .step(WanderAction {
+                                    move_secs: MOVE_STEP_SECS,
+                                })
+                                .step(GrazeAction {
+                                    graze_secs: GRAZE_SECS,
+                                }),
                         )
                         .when(
                             WantWander,
@@ -432,6 +444,7 @@ fn random_dwell(rng: &mut impl Rng) -> f32 {
 fn sheep_want_wander_scorer_system(
     terrain: Option<Res<SheepTerrainRes>>,
     occupancy: Res<MoverOccupancy>,
+    npc_q: Query<&AgentPos, (With<RelationClass>, Without<Sheep>)>,
     sheep_q: Query<(&SheepBrain, &SheepGridCell), With<Sheep>>,
     mut scorer_q: Query<(&Actor, &mut Score), With<WantWander>>,
 ) {
@@ -439,6 +452,10 @@ fn sheep_want_wander_scorer_system(
         return;
     };
     let sheep_cells: Vec<IVec2> = sheep_q.iter().map(|(_, cell)| cell.0).collect();
+    let npc_cells: Vec<IVec2> = npc_q
+        .iter()
+        .map(|pos| IVec2::new(pos.0.x as i32, pos.0.y as i32))
+        .collect();
 
     for (Actor(actor), mut score) in &mut scorer_q {
         let Ok((brain, cell)) = sheep_q.get(*actor) else {
@@ -446,21 +463,36 @@ fn sheep_want_wander_scorer_system(
             continue;
         };
 
-        let wants_wander = brain.pending_intent == SheepIntent::Wander
-            && pick_flocking_grass_destination(&terrain, &occupancy, &sheep_cells, cell.0)
-                .is_some();
+        let nearby_npc = nearest_npc_distance(cell.0, &npc_cells)
+            .is_some_and(|dist| dist <= SHEEP_NPC_PANIC_RADIUS);
+        let wants_wander = (brain.pending_intent == SheepIntent::Wander || nearby_npc)
+            && pick_flocking_grass_destination(
+                &terrain,
+                &occupancy,
+                &sheep_cells,
+                &npc_cells,
+                cell.0,
+            )
+            .is_some();
         score.set(if wants_wander { 1.0 } else { 0.0 });
     }
 }
 
 fn sheep_want_graze_scorer_system(
     terrain: Option<Res<SheepTerrainRes>>,
+    occupancy: Res<MoverOccupancy>,
+    npc_q: Query<&AgentPos, (With<RelationClass>, Without<Sheep>)>,
     sheep_q: Query<(&SheepBrain, &SheepGridCell), With<Sheep>>,
     mut scorer_q: Query<(&Actor, &mut Score), With<WantGraze>>,
 ) {
     let Some(terrain) = terrain else {
         return;
     };
+    let sheep_cells: Vec<IVec2> = sheep_q.iter().map(|(_, cell)| cell.0).collect();
+    let npc_cells: Vec<IVec2> = npc_q
+        .iter()
+        .map(|pos| IVec2::new(pos.0.x as i32, pos.0.y as i32))
+        .collect();
 
     for (Actor(actor), mut score) in &mut scorer_q {
         let Ok((brain, cell)) = sheep_q.get(*actor) else {
@@ -468,7 +500,16 @@ fn sheep_want_graze_scorer_system(
             continue;
         };
 
-        let wants_graze = brain.pending_intent == SheepIntent::Graze && terrain.0.is_grass(cell.0);
+        let wants_graze = brain.pending_intent == SheepIntent::Graze
+            && (terrain.0.is_grass(cell.0)
+                || pick_flocking_grass_destination(
+                    &terrain,
+                    &occupancy,
+                    &sheep_cells,
+                    &npc_cells,
+                    cell.0,
+                )
+                .is_some());
         score.set(if wants_graze { 1.0 } else { 0.0 });
     }
 }
@@ -476,6 +517,7 @@ fn sheep_want_graze_scorer_system(
 fn sheep_idle_action_system(
     time: Res<Time>,
     terrain: Option<Res<SheepTerrainRes>>,
+    npc_q: Query<&AgentPos, (With<RelationClass>, Without<Sheep>)>,
     mut sheep_q: Query<(&mut SheepBrain, &SheepGridCell), With<Sheep>>,
     mut action_q: Query<(&Actor, &mut ActionState, &IdleAction), With<IdleAction>>,
 ) {
@@ -483,6 +525,10 @@ fn sheep_idle_action_system(
         return;
     };
     let mut rng = rand::rng();
+    let npc_cells: Vec<IVec2> = npc_q
+        .iter()
+        .map(|pos| IVec2::new(pos.0.x as i32, pos.0.y as i32))
+        .collect();
 
     for (Actor(actor), mut state, idle) in &mut action_q {
         let Ok((mut brain, cell)) = sheep_q.get_mut(*actor) else {
@@ -504,12 +550,15 @@ fn sheep_idle_action_system(
             ActionState::Executing => {
                 brain.behavior_timer.tick(time.delta());
                 if brain.behavior_timer.just_finished() {
-                    brain.pending_intent =
-                        if terrain.0.is_grass(cell.0) && rng.random::<f32>() < GRAZE_CHANCE {
-                            SheepIntent::Graze
-                        } else {
-                            SheepIntent::Wander
-                        };
+                    let nearby_npc = nearest_npc_distance(cell.0, &npc_cells)
+                        .is_some_and(|dist| dist <= SHEEP_NPC_PANIC_RADIUS);
+                    brain.pending_intent = if nearby_npc {
+                        SheepIntent::Wander
+                    } else if terrain.0.is_grass(cell.0) && rng.random::<f32>() < GRAZE_CHANCE {
+                        SheepIntent::Graze
+                    } else {
+                        SheepIntent::Wander
+                    };
                     *state = ActionState::Success;
                 }
             }
@@ -525,43 +574,25 @@ fn sheep_idle_action_system(
 fn sheep_wander_action_system(
     mut commands: Commands,
     time: Res<Time>,
-    terrain: Option<Res<SheepTerrainRes>>,
-    layout: Option<Res<SheepGridLayout>>,
-    mut occupancy: ResMut<MoverOccupancy>,
-    mut sheep_q: ParamSet<(
-        Query<&SheepGridCell, With<Sheep>>,
-        Query<
-            (
-                Entity,
-                &mut SheepBrain,
-                &mut SheepGridCell,
-                &mut SheepMotion,
-                &MoveSpeed,
-                &mut SheepFacing,
-                &mut SheepWobble,
-                &mut Transform,
-                &mut LookDirection,
-                &mut AgentPos,
-                Option<&SheepPathGoal>,
-                Option<&Pathfind>,
-                Option<&NextPos>,
-            ),
-            With<Sheep>,
-        >,
-    )>,
+    mut world: SheepWanderWorld,
     mut action_q: Query<(&Actor, &mut ActionState, &WanderAction), With<WanderAction>>,
 ) {
-    let Some(terrain) = terrain else {
+    let Some(terrain) = world.terrain.as_ref() else {
         return;
     };
-    let Some(layout) = layout else {
+    let Some(layout) = world.layout.as_ref() else {
         return;
     };
     let mut rng = rand::rng();
-    let sheep_cells: Vec<IVec2> = sheep_q.p0().iter().map(|cell| cell.0).collect();
+    let sheep_cells: Vec<IVec2> = world.sheep_q.p0().iter().map(|cell| cell.0).collect();
+    let npc_cells: Vec<IVec2> = world
+        .npc_q
+        .iter()
+        .map(|pos| IVec2::new(pos.0.x as i32, pos.0.y as i32))
+        .collect();
 
     for (Actor(actor), mut state, wander) in &mut action_q {
-        let mut sheep_entities = sheep_q.p1();
+        let mut sheep_entities = world.sheep_q.p1();
         let Ok((
             entity,
             mut brain,
@@ -584,9 +615,26 @@ fn sheep_wander_action_system(
 
         match *state {
             ActionState::Requested => {
-                let Some(goal) =
-                    pick_flocking_grass_destination(&terrain, &occupancy, &sheep_cells, grid.0)
-                else {
+                if brain.pending_intent == SheepIntent::Graze && terrain.0.is_grass(grid.0) {
+                    motion.start = layout.cell_visual_center_local(grid.0);
+                    motion.end = motion.start;
+                    wobble.offset = Vec2::ZERO;
+                    wobble.target = Vec2::ZERO;
+                    tf.translation.x = motion.start.x;
+                    tf.translation.y = motion.start.y;
+                    brain.behavior = SheepBehavior::Idle;
+                    brain.anim_frame = 0;
+                    *state = ActionState::Success;
+                    continue;
+                }
+
+                let Some(goal) = pick_flocking_grass_destination(
+                    terrain,
+                    &world.occupancy,
+                    &sheep_cells,
+                    &npc_cells,
+                    grid.0,
+                ) else {
                     brain.pending_intent = SheepIntent::Idle;
                     *state = ActionState::Failure;
                     continue;
@@ -668,7 +716,7 @@ fn sheep_wander_action_system(
                             .remove::<Pathfind>();
                         continue;
                     }
-                    if !occupancy.move_occupant(grid.0, next) {
+                    if !world.occupancy.move_occupant(grid.0, next) {
                         commands
                             .entity(entity)
                             .remove::<NextPos>()
@@ -711,7 +759,7 @@ fn sheep_wander_action_system(
                 if let SheepBehavior::Moving { from, to } = brain.behavior
                     && motion.start != motion.end
                 {
-                    let _ = occupancy.move_occupant(to, from);
+                    let _ = world.occupancy.move_occupant(to, from);
                     grid.0 = from;
                     agent_pos.0 = UVec3::new(from.x as u32, from.y as u32, 0);
                     tf.translation.x = motion.start.x;
@@ -732,10 +780,42 @@ fn sheep_wander_action_system(
     }
 }
 
+type SheepWanderReadQuery<'w, 's> = Query<'w, 's, &'static SheepGridCell, With<Sheep>>;
+type SheepWanderWriteQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut SheepBrain,
+        &'static mut SheepGridCell,
+        &'static mut SheepMotion,
+        &'static MoveSpeed,
+        &'static mut SheepFacing,
+        &'static mut SheepWobble,
+        &'static mut Transform,
+        &'static mut LookDirection,
+        &'static mut AgentPos,
+        Option<&'static SheepPathGoal>,
+        Option<&'static Pathfind>,
+        Option<&'static NextPos>,
+    ),
+    With<Sheep>,
+>;
+
+#[derive(SystemParam)]
+struct SheepWanderWorld<'w, 's> {
+    terrain: Option<Res<'w, SheepTerrainRes>>,
+    layout: Option<Res<'w, SheepGridLayout>>,
+    occupancy: ResMut<'w, MoverOccupancy>,
+    npc_q: Query<'w, 's, &'static AgentPos, (With<RelationClass>, Without<Sheep>)>,
+    sheep_q: ParamSet<'w, 's, (SheepWanderReadQuery<'w, 's>, SheepWanderWriteQuery<'w, 's>)>,
+}
+
 fn pick_flocking_grass_destination(
     terrain: &SheepTerrainRes,
     occupancy: &MoverOccupancy,
     sheep_cells: &[IVec2],
+    npc_cells: &[IVec2],
     from: IVec2,
 ) -> Option<IVec2> {
     let mut candidates = Vec::new();
@@ -768,6 +848,15 @@ fn pick_flocking_grass_destination(
         }
         let delta = candidate - from;
         score -= delta.x.abs() + delta.y.abs();
+        for &npc in npc_cells {
+            let delta = npc - candidate;
+            let chebyshev = delta.x.abs().max(delta.y.abs());
+            if chebyshev <= SHEEP_NPC_PANIC_RADIUS {
+                score -= 40;
+            } else if chebyshev <= SHEEP_NPC_AVOID_RADIUS {
+                score -= (SHEEP_NPC_AVOID_RADIUS + 1 - chebyshev) * 6;
+            }
+        }
         score += candidate.y & 1;
         if score > best_score {
             best_score = score;
@@ -775,6 +864,16 @@ fn pick_flocking_grass_destination(
         }
     }
     best
+}
+
+fn nearest_npc_distance(from: IVec2, npc_cells: &[IVec2]) -> Option<i32> {
+    npc_cells
+        .iter()
+        .map(|npc| {
+            let delta = *npc - from;
+            delta.x.abs().max(delta.y.abs())
+        })
+        .min()
 }
 
 fn sheep_graze_action_system(

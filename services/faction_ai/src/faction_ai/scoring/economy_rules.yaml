@@ -1,0 +1,15 @@
+survival_food:
+  food_lte: 24
+  command: gather_food
+  priority: 160
+  rationale: "Food reserves are too low; secure immediate sustenance before the faction stalls."
+
+resource_commands:
+  wood:
+    command: gather_wood
+    priority: 118
+    rationale: "Wood is the main blocker for the next priority build; harvest timber before expanding."
+  stone:
+    command: gather_stone
+    priority: 112
+    rationale: "Stone is the main blocker for the next priority build; mine enough before construction."

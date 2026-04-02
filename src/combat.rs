@@ -6,18 +6,27 @@ use rand::Rng;
 use sheep::{MoverOccupancy, Sheep, SheepBehavior, SheepBrain, SheepGridCell, SheepRam};
 use std::collections::HashMap;
 
-use crate::animals::{Animal, AnimalKind};
+use crate::animals::Animal;
+use crate::birds::Bird;
+use crate::buildings::{
+    Building, BuildingBurning, BuildingKind, BuildingUpgrade, CastleCore, DestroyedBuilding,
+    HouseResidence, StationedAt, TowerWatchpost,
+};
 use crate::ducks::{Duck, DuckPeck};
-use crate::buildings::{Building, BuildingBurning, BuildingUpgrade, StationedAt, TowerWatchpost};
+use crate::fx::{SpriteFlash, SpriteFx, SpriteFxKind};
+use crate::game_audio::GameplayAudioEvent;
+use crate::gold::GoldMine;
 use crate::inventory::{EquippedTool, Inventory, ItemKind, spawn_world_item};
 use crate::map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, YSort, world_pos_to_cell};
+use crate::npc_ai::{NpcMeleeAttackPlan, NpcRangedAttackPlan};
 use crate::npcs::{
-    MapCell, Npc, NpcAnimation, NpcAnimationState, NpcKind, NpcMeleeAttack, NpcMeleeFx,
-    NpcFireArrowSkill, NpcMeleeFxVariant, NpcRangedAttack, NpcShootFx, NpcSkills, Sleep,
-    NPC_ARCHER_LOW_AMMO_THRESHOLD,
+    GoblinDeathFx, Hunger, MapCell, Npc, NpcAnimation, NpcAnimationState, NpcAssets,
+    NpcBarrelExploding, NpcHurtFx, NpcKind, NpcMeleeAttack, NpcMeleeFx, NpcMemoryEvent,
+    NpcMemoryKind, NpcMemorySource, NpcPendingThrow, NpcRangedAttack, NpcShootFx, NpcSkills, Sleep,
 };
 use crate::resources::{
-    FactionDiplomacy, FactionDiplomacyStatus, FactionPower, Player, PlayerId, effective_ai_status_between,
+    FactionDiplomacy, FactionDiplomacyStatus, FactionPower, Player, PlayerId,
+    effective_ai_status_between,
 };
 use crate::time_of_day::GameClock;
 use crate::vision::can_see_point;
@@ -29,13 +38,6 @@ pub struct DamageEvent {
     pub amount: u32,
 }
 
-#[derive(Component, Debug)]
-pub struct DamageFlash {
-    pub timer: Timer,
-    pub base_color: Color,
-}
-
-const DAMAGE_FLASH_SECS: f32 = 0.18;
 const TOWER_ARCHER_DAMAGE_BONUS: u32 = 2;
 const ARROW_PROJECTILE_WIDTH: f32 = 18.0;
 const ARROW_PROJECTILE_BASE_Z: f32 = 1.92;
@@ -44,23 +46,15 @@ const ARROW_PROJECTILE_MIN_SECS: f32 = 0.16;
 const ARROW_PROJECTILE_MAX_SECS: f32 = 0.42;
 const ARROW_PROJECTILE_ARC_HEIGHT_MIN: f32 = 12.0;
 const ARROW_PROJECTILE_ARC_HEIGHT_MAX: f32 = 34.0;
-const IMPACT_FX_SECS: f32 = 0.16;
 const IMPACT_FX_SIZE: f32 = 12.0;
 const IMPACT_FX_BASE_Z: f32 = 1.94;
-const WATER_SPLASH_FRAME_PX: u32 = 192;
-const WATER_SPLASH_FRAMES: usize = 9;
-const WATER_SPLASH_FX_SECS: f32 = 0.34;
+pub(crate) const WATER_SPLASH_FRAMES: usize = 9;
 const WATER_SPLASH_FX_SIZE: f32 = CELL_SIZE.x * 1.5;
-const FIRE_01_FRAME_PX: u32 = 64;
-const FIRE_01_FRAMES: usize = 8;
-const FIRE_02_FRAME_PX: u32 = 64;
-const FIRE_02_FRAMES: usize = 10;
-const FIRE_03_FRAME_PX: u32 = 64;
-const FIRE_03_FRAMES: usize = 12;
-const FIRE_IMPACT_FX_SECS: f32 = 0.42;
+pub(crate) const FIRE_01_FRAMES: usize = 8;
+pub(crate) const FIRE_02_FRAMES: usize = 10;
+pub(crate) const FIRE_03_FRAMES: usize = 12;
 const FIRE_IMPACT_FX_SIZE: f32 = CELL_SIZE.x * 1.35;
-const GROUNDED_ARROW_SECS_MIN: f32 = 1.0;
-const GROUNDED_ARROW_SECS_MAX: f32 = 2.0;
+pub(crate) const DYNAMITE_FRAMES: usize = 6;
 const GROUNDED_ARROW_BASE_Z: f32 = 1.91;
 const GROUND_IMPACT_SPREAD: f32 = CELL_SIZE.x * 0.32;
 const ARROW_HIT_RADIUS: f32 = CELL_SIZE.x * 0.42;
@@ -78,6 +72,8 @@ pub struct CombatAssets {
     pub fire_02_layout: Handle<TextureAtlasLayout>,
     pub fire_03: Handle<Image>,
     pub fire_03_layout: Handle<TextureAtlasLayout>,
+    pub dynamite: Handle<Image>,
+    pub dynamite_layout: Handle<TextureAtlasLayout>,
 }
 
 #[derive(Resource, Default)]
@@ -104,12 +100,7 @@ pub struct ArrowProjectile {
 pub enum ArrowProjectileKind {
     Normal,
     Fire,
-}
-
-#[derive(Component, Debug)]
-pub struct ImpactFx {
-    pub timer: Timer,
-    pub kind: ImpactFxKind,
+    Dynamite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,53 +115,6 @@ pub enum FireImpactVariant {
     Fire01,
     Fire02,
     Fire03,
-}
-
-#[derive(Component, Debug)]
-pub struct GroundedArrow {
-    pub timer: Timer,
-}
-
-pub fn setup_combat_assets(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
-) {
-    commands.insert_resource(CombatAssets {
-        arrow: asset_server.load("loot/Arrow.png"),
-        water_splash: asset_server.load("fx_water_splash.png"),
-        water_splash_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(WATER_SPLASH_FRAME_PX),
-            WATER_SPLASH_FRAMES as u32,
-            1,
-            None,
-            None,
-        )),
-        fire_01: asset_server.load("fx_fire_01.png"),
-        fire_01_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(FIRE_01_FRAME_PX),
-            FIRE_01_FRAMES as u32,
-            1,
-            None,
-            None,
-        )),
-        fire_02: asset_server.load("fx_fire_02.png"),
-        fire_02_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(FIRE_02_FRAME_PX),
-            FIRE_02_FRAMES as u32,
-            1,
-            None,
-            None,
-        )),
-        fire_03: asset_server.load("fx_fire_03.png"),
-        fire_03_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(FIRE_03_FRAME_PX),
-            FIRE_03_FRAMES as u32,
-            1,
-            None,
-            None,
-        )),
-    });
 }
 
 pub fn update_projectile_velocity_cache(
@@ -203,17 +147,35 @@ pub fn animate_arrow_projectiles(
     tilemap: Res<TileMap>,
     combat_assets: Res<CombatAssets>,
     mut damage: MessageWriter<DamageEvent>,
-    mut arrows: Query<(Entity, &mut ArrowProjectile, &mut Transform)>,
+    mut arrows: Query<
+        (Entity, &mut ArrowProjectile, &mut Transform, &mut Sprite),
+        (Without<Npc>, Without<Building>, Without<Animal>),
+    >,
     target_state: Query<(&Transform, &Hp), Without<ArrowProjectile>>,
     buildings_q: Query<(), With<Building>>,
+    npc_targets: Query<(Entity, &PlayerId, &Transform), (With<Npc>, Without<ArrowProjectile>)>,
+    building_targets: Query<
+        (Entity, &PlayerId, &Transform),
+        (With<Building>, Without<ArrowProjectile>),
+    >,
+    animal_targets: Query<(Entity, &Transform, Option<&TamedBy>), (With<Animal>, Without<Npc>)>,
 ) {
-    for (entity, mut arrow, mut tf) in &mut arrows {
+    for (entity, mut arrow, mut tf, mut sprite) in &mut arrows {
         arrow.timer.tick(time.delta());
         let duration = arrow.timer.duration().as_secs_f32().max(f32::EPSILON);
         let t = (arrow.timer.elapsed_secs() / duration).clamp(0.0, 1.0);
         let pos = arrow.start.lerp(arrow.end, t);
         let arc = (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0) * arrow.arc_height;
         tf.translation = Vec3::new(pos.x, pos.y + arc, pos.z + arc * 0.002);
+
+        if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+            let frame = ((DYNAMITE_FRAMES - 1) as f32 * t).round() as usize;
+            sprite.image = combat_assets.dynamite.clone();
+            sprite.texture_atlas = Some(TextureAtlas {
+                layout: combat_assets.dynamite_layout.clone(),
+                index: frame.min(DYNAMITE_FRAMES - 1),
+            });
+        }
 
         let velocity = arrow.end.truncate() - arrow.start.truncate();
         if velocity.length_squared() > 0.0001 {
@@ -229,13 +191,17 @@ pub fn animate_arrow_projectiles(
                     if hp.current == 0 {
                         return None;
                     }
-                    let target_pos = target_tf.translation + Vec3::new(0.0, CELL_SIZE.y * 0.18, 0.04);
+                    let target_pos =
+                        target_tf.translation + Vec3::new(0.0, CELL_SIZE.y * 0.18, 0.04);
                     (target_pos.truncate().distance(arrow.end.truncate()) <= ARROW_HIT_RADIUS)
                         .then_some(target_pos)
                 });
             let hit_target = impact_result.is_some();
             let impact_pos = impact_result.unwrap_or(arrow.fallback_end);
-            let impact_kind = if matches!(arrow.kind, ArrowProjectileKind::Fire) {
+            let impact_kind = if matches!(
+                arrow.kind,
+                ArrowProjectileKind::Fire | ArrowProjectileKind::Dynamite
+            ) {
                 let mut rng = rand::rng();
                 let variant = match rng.random_range(0..3) {
                     0 => FireImpactVariant::Fire01,
@@ -253,26 +219,24 @@ pub fn animate_arrow_projectiles(
 
             commands.spawn((
                 Name::new("ArrowImpactFx"),
-                ImpactFx {
-                    timer: Timer::from_seconds(
-                        if matches!(impact_kind, ImpactFxKind::Water) {
-                            WATER_SPLASH_FX_SECS
-                        } else if matches!(impact_kind, ImpactFxKind::Fire(_)) {
-                            FIRE_IMPACT_FX_SECS
-                        } else {
-                            IMPACT_FX_SECS
-                        },
-                        TimerMode::Once,
-                    ),
-                    kind: impact_kind,
-                },
+                SpriteFx::impact(match impact_kind {
+                    ImpactFxKind::Ground => SpriteFxKind::GroundImpact,
+                    ImpactFxKind::Water => SpriteFxKind::WaterSplash,
+                    ImpactFxKind::Fire(variant) => SpriteFxKind::FireImpact(variant),
+                }),
                 Sprite {
                     image: match impact_kind {
                         ImpactFxKind::Ground => Handle::default(),
                         ImpactFxKind::Water => combat_assets.water_splash.clone(),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire01) => combat_assets.fire_01.clone(),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire02) => combat_assets.fire_02.clone(),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire03) => combat_assets.fire_03.clone(),
+                        ImpactFxKind::Fire(FireImpactVariant::Fire01) => {
+                            combat_assets.fire_01.clone()
+                        }
+                        ImpactFxKind::Fire(FireImpactVariant::Fire02) => {
+                            combat_assets.fire_02.clone()
+                        }
+                        ImpactFxKind::Fire(FireImpactVariant::Fire03) => {
+                            combat_assets.fire_03.clone()
+                        }
                     },
                     texture_atlas: match impact_kind {
                         ImpactFxKind::Ground => None,
@@ -315,9 +279,9 @@ pub fn animate_arrow_projectiles(
                 Transform::from_translation(impact_pos),
             ));
 
-            if !hit_target {
+            if !hit_target && !matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
                 let mut rng = rand::rng();
-                let stuck_secs = rng.random_range(GROUNDED_ARROW_SECS_MIN..=GROUNDED_ARROW_SECS_MAX);
+                let stuck_secs = rng.random_range(1.0..=2.0);
                 let ground_rotation = if velocity.length_squared() > 0.0001 {
                     Quat::from_rotation_z(velocity.y.atan2(velocity.x))
                 } else {
@@ -325,12 +289,13 @@ pub fn animate_arrow_projectiles(
                 };
                 commands.spawn((
                     Name::new("GroundedArrow"),
-                    GroundedArrow {
-                        timer: Timer::from_seconds(stuck_secs, TimerMode::Once),
-                    },
+                    SpriteFx::grounded_arrow(stuck_secs),
                     Sprite {
                         image: combat_assets.arrow.clone(),
-                        custom_size: Some(Vec2::new(ARROW_PROJECTILE_WIDTH, ARROW_PROJECTILE_WIDTH * 0.42)),
+                        custom_size: Some(Vec2::new(
+                            ARROW_PROJECTILE_WIDTH,
+                            ARROW_PROJECTILE_WIDTH * 0.42,
+                        )),
                         ..default()
                     },
                     YSort {
@@ -344,8 +309,61 @@ pub fn animate_arrow_projectiles(
                 ));
             }
 
-            if hit_target {
-                if matches!(arrow.kind, ArrowProjectileKind::Fire) && buildings_q.get(arrow.target).is_ok() {
+            if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+                if let Some(impact_cell) = world_pos_to_cell(impact_pos.truncate()) {
+                    for (target, target_owner, target_tf) in &npc_targets {
+                        let _ = target_owner;
+                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
+                        else {
+                            continue;
+                        };
+                        if let Some(amount) =
+                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                        {
+                            damage.write(DamageEvent {
+                                source: arrow.source,
+                                target,
+                                amount,
+                            });
+                        }
+                    }
+                    for (target, target_owner, target_tf) in &building_targets {
+                        let _ = target_owner;
+                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
+                        else {
+                            continue;
+                        };
+                        if let Some(amount) =
+                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                        {
+                            damage.write(DamageEvent {
+                                source: arrow.source,
+                                target,
+                                amount,
+                            });
+                        }
+                    }
+                    for (target, target_tf, tamed_by) in &animal_targets {
+                        let _ = tamed_by;
+                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
+                        else {
+                            continue;
+                        };
+                        if let Some(amount) =
+                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                        {
+                            damage.write(DamageEvent {
+                                source: arrow.source,
+                                target,
+                                amount,
+                            });
+                        }
+                    }
+                }
+            } else if hit_target {
+                if matches!(arrow.kind, ArrowProjectileKind::Fire)
+                    && buildings_q.get(arrow.target).is_ok()
+                {
                     commands.entity(arrow.target).insert(BuildingBurning::new());
                 }
                 damage.write(DamageEvent {
@@ -359,72 +377,150 @@ pub fn animate_arrow_projectiles(
     }
 }
 
-pub fn animate_grounded_arrows(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut q: Query<(Entity, &mut GroundedArrow, &mut Sprite)>,
-) {
-    for (entity, mut grounded, mut sprite) in &mut q {
-        grounded.timer.tick(time.delta());
-        let duration = grounded.timer.duration().as_secs_f32().max(f32::EPSILON);
-        let t = (grounded.timer.elapsed_secs() / duration).clamp(0.0, 1.0);
-        sprite.color = sprite.color.with_alpha((1.0 - t).max(0.0));
-        if grounded.timer.is_finished() {
-            commands.entity(entity).despawn();
-        }
+fn dynamite_damage_at_cell_distance(
+    base_damage: u32,
+    impact_cell: IVec2,
+    target_cell: IVec2,
+) -> Option<u32> {
+    let delta = target_cell - impact_cell;
+    let chebyshev_distance = delta.x.abs().max(delta.y.abs());
+    match chebyshev_distance {
+        0 => Some(base_damage),
+        1 => Some((base_damage / 2).max(1)),
+        _ => None,
     }
 }
 
-pub fn animate_impact_fx(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut q: Query<(Entity, &mut ImpactFx, &mut Sprite, &mut Transform)>,
-) {
-    for (entity, mut fx, mut sprite, mut tf) in &mut q {
-        fx.timer.tick(time.delta());
-        let duration = fx.timer.duration().as_secs_f32().max(f32::EPSILON);
-        let t = (fx.timer.elapsed_secs() / duration).clamp(0.0, 1.0);
-        match fx.kind {
-            ImpactFxKind::Ground => {
-                let grow = 0.65 + t * 1.3;
-                tf.scale = Vec3::splat(grow);
-                sprite.color = sprite.color.with_alpha((1.0 - t) * 0.9);
-            }
-            ImpactFxKind::Water => {
-                let grow = 0.82 + t * 0.7;
-                tf.scale = Vec3::splat(grow);
-                if let Some(atlas) = sprite.texture_atlas.as_mut() {
-                    atlas.index = ((WATER_SPLASH_FRAMES - 1) as f32 * t).round() as usize;
-                }
-                sprite.color = sprite.color.with_alpha((1.0 - t * 0.45).max(0.0));
-            }
-            ImpactFxKind::Fire(variant) => {
-                let grow = 0.9 + t * 0.45;
-                tf.scale = Vec3::splat(grow);
-                let frames = match variant {
-                    FireImpactVariant::Fire01 => FIRE_01_FRAMES,
-                    FireImpactVariant::Fire02 => FIRE_02_FRAMES,
-                    FireImpactVariant::Fire03 => FIRE_03_FRAMES,
-                };
-                if let Some(atlas) = sprite.texture_atlas.as_mut() {
-                    atlas.index = ((frames - 1) as f32 * t).round() as usize;
-                }
-                sprite.color = sprite.color.with_alpha((1.0 - t * 0.3).max(0.0));
-            }
-        }
-        if fx.timer.is_finished() {
-            commands.entity(entity).despawn();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct CapturedDamageEvents(Vec<DamageEvent>);
+
+    fn capture_damage_events(
+        mut reader: MessageReader<DamageEvent>,
+        mut captured: ResMut<CapturedDamageEvents>,
+    ) {
+        captured.0.extend(reader.read().copied());
+    }
+
+    fn test_combat_assets() -> CombatAssets {
+        CombatAssets {
+            arrow: Handle::default(),
+            water_splash: Handle::default(),
+            water_splash_layout: Handle::default(),
+            fire_01: Handle::default(),
+            fire_01_layout: Handle::default(),
+            fire_02: Handle::default(),
+            fire_02_layout: Handle::default(),
+            fire_03: Handle::default(),
+            fire_03_layout: Handle::default(),
+            dynamite: Handle::default(),
+            dynamite_layout: Handle::default(),
         }
     }
+
+    #[test]
+    fn dynamite_splash_hits_center_and_adjacent_cells_without_faction_filtering() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default());
+        app.insert_resource(TileMap {
+            width: 6,
+            height: 6,
+            tiles: vec![TileKind::Grass; 36],
+        });
+        app.insert_resource(test_combat_assets());
+        app.init_resource::<CapturedDamageEvents>();
+        app.add_message::<DamageEvent>();
+        app.add_systems(
+            Update,
+            (animate_arrow_projectiles, capture_damage_events).chain(),
+        );
+
+        let owner = PlayerId(1);
+        let source = app
+            .world_mut()
+            .spawn((
+                Npc,
+                owner,
+                Transform::from_translation(Vec3::new(80.0, 80.0, 0.0)),
+                Hp::full(100),
+            ))
+            .id();
+        let center_target = app
+            .world_mut()
+            .spawn((
+                Npc,
+                PlayerId(2),
+                Transform::from_translation(Vec3::new(88.0, 88.0, 0.0)),
+                Hp::full(100),
+            ))
+            .id();
+        let adjacent_target = app
+            .world_mut()
+            .spawn((
+                Npc,
+                owner,
+                Transform::from_translation(Vec3::new(120.0, 88.0, 0.0)),
+                Hp::full(100),
+            ))
+            .id();
+        let far_target = app
+            .world_mut()
+            .spawn((
+                Npc,
+                PlayerId(3),
+                Transform::from_translation(Vec3::new(152.0, 88.0, 0.0)),
+                Hp::full(100),
+            ))
+            .id();
+
+        let impact_pos = Vec3::new(88.0, 88.0, 0.04);
+        let mut timer = Timer::from_seconds(0.01, TimerMode::Once);
+        timer.tick(std::time::Duration::from_secs_f32(0.02));
+        app.world_mut().spawn((
+            ArrowProjectile {
+                source: Some(source),
+                target: center_target,
+                damage: 8,
+                start: Vec3::ZERO,
+                end: impact_pos,
+                fallback_end: impact_pos,
+                arc_height: 0.0,
+                kind: ArrowProjectileKind::Dynamite,
+                timer,
+            },
+            Transform::default(),
+            Sprite::default(),
+        ));
+
+        app.update();
+
+        let captured = &app.world().resource::<CapturedDamageEvents>().0;
+        let damage_by_target = captured
+            .iter()
+            .map(|event| (event.target, event.amount))
+            .collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(damage_by_target.get(&source), Some(&8));
+        assert_eq!(damage_by_target.get(&center_target), Some(&8));
+        assert_eq!(damage_by_target.get(&adjacent_target), Some(&4));
+        assert!(!damage_by_target.contains_key(&far_target));
+    }
 }
+
 pub fn apply_damage(
     mut commands: Commands,
     mut damage: MessageReader<DamageEvent>,
+    mut audio_events: MessageWriter<GameplayAudioEvent>,
+    mut memory_events: MessageWriter<NpcMemoryEvent>,
     mut hp_q: Query<&mut Hp>,
+    building_q: Query<(), With<Building>>,
     npc_state_q: Query<(&NpcKind, Option<&NpcAnimation>), With<Npc>>,
     classes_q: Query<&RelationClass>,
     mut relations_q: Query<&mut Relations>,
-    mut flash_q: ParamSet<(Query<&mut DamageFlash>, Query<&Sprite>)>,
+    mut flash_q: ParamSet<(Query<&mut SpriteFlash>, Query<&Sprite>)>,
 ) {
     for event in damage.read() {
         if event.amount == 0 {
@@ -433,21 +529,40 @@ pub fn apply_damage(
         let Ok(mut hp) = hp_q.get_mut(event.target) else {
             continue;
         };
-        let effective_damage =
-            adjusted_incoming_damage(event.target, event.amount, &npc_state_q);
+        let effective_damage = adjusted_incoming_damage(event.target, event.amount, &npc_state_q);
         hp.current = hp.current.saturating_sub(effective_damage);
+        audio_events.write(if building_q.get(event.target).is_ok() {
+            GameplayAudioEvent::WoodHit
+        } else {
+            GameplayAudioEvent::PunchHit
+        });
 
         if let Ok(mut flash) = flash_q.p0().get_mut(event.target) {
-            flash.timer = Timer::from_seconds(DAMAGE_FLASH_SECS, TimerMode::Once);
+            flash.timer.reset();
         } else if let Ok(sprite) = flash_q.p1().get(event.target) {
-            commands.entity(event.target).insert(DamageFlash {
-                timer: Timer::from_seconds(DAMAGE_FLASH_SECS, TimerMode::Once),
-                base_color: sprite.color,
-            });
+            commands
+                .entity(event.target)
+                .insert(SpriteFlash::damage(sprite.color));
+        }
+
+        if matches!(npc_state_q.get(event.target), Ok((NpcKind::Goblin, _))) {
+            commands
+                .entity(event.target)
+                .insert(NpcHurtFx::new_goblin());
         }
 
         if let Some(source) = event.source {
             if source != event.target {
+                if npc_state_q.get(event.target).is_ok() {
+                    memory_events.write(NpcMemoryEvent {
+                        target: event.target,
+                        kind: NpcMemoryKind::WasAttacked,
+                        subject: Some(source),
+                        intensity: (effective_damage as f32 / 10.0).clamp(0.5, 2.5),
+                        duration_hours: 18.0,
+                        source: NpcMemorySource::Combat,
+                    });
+                }
                 let source_class = classes_q.get(source).copied().ok();
                 let target_class = classes_q.get(event.target).copied().ok();
                 if let (Some(source_class), Some(target_class)) = (source_class, target_class) {
@@ -489,45 +604,102 @@ fn adjusted_incoming_damage(
     ((amount as f32 * multiplier).round() as u32).max(1)
 }
 
-pub fn animate_damage_flash(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut q: Query<(Entity, &mut DamageFlash, &mut Sprite)>,
-) {
-    for (entity, mut flash, mut sprite) in &mut q {
-        flash.timer.tick(time.delta());
-        let t = 1.0
-            - (flash.timer.elapsed_secs() / flash.timer.duration().as_secs_f32().max(f32::EPSILON))
-                .clamp(0.0, 1.0);
-        if flash.timer.is_finished() {
-            sprite.color = flash.base_color;
-            commands.entity(entity).remove::<DamageFlash>();
-            continue;
-        }
-
-        let pulse = 0.55 + 0.45 * (t * std::f32::consts::PI * 3.0).sin().abs();
-        sprite.color = Color::srgb(1.0, 0.25 + pulse * 0.35, 0.25 + pulse * 0.25);
-    }
-}
-
 pub fn despawn_dead(
     mut commands: Commands,
+    mut audio_events: MessageWriter<GameplayAudioEvent>,
     mut occupancy: ResMut<MoverOccupancy>,
     map_root: Res<MapRootEntity>,
+    npc_assets: Res<NpcAssets>,
     q: Query<(
         Entity,
         &Hp,
+        Option<&Building>,
+        Option<&GoldMine>,
         Option<&DeathDrops>,
         Option<&Transform>,
         Option<&MapCell>,
         Option<&SheepGridCell>,
         Option<&SheepBrain>,
         Has<Sheep>,
+        Has<DestroyedBuilding>,
+        Has<NpcBarrelExploding>,
+        Option<&NpcKind>,
+        Has<Bird>,
     )>,
 ) {
-    for (entity, hp, death_drops, transform, npc_cell, sheep_cell, sheep_brain, is_sheep) in &q {
+    for (
+        entity,
+        hp,
+        building,
+        gold_mine,
+        death_drops,
+        transform,
+        npc_cell,
+        sheep_cell,
+        sheep_brain,
+        is_sheep,
+        destroyed,
+        exploding,
+        npc_kind,
+        is_bird,
+    ) in &q
+    {
         if hp.current > 0 {
             continue;
+        }
+
+        if is_bird {
+            continue;
+        }
+
+        if matches!(npc_kind, Some(NpcKind::Barrel)) {
+            if let Some(cell) = npc_cell {
+                occupancy.vacate(cell.0);
+            }
+            if !exploding {
+                commands.entity(entity).insert(NpcBarrelExploding::new());
+            }
+            continue;
+        }
+
+        if let Some(gold_mine) = gold_mine {
+            if !matches!(gold_mine.state, crate::gold::GoldMineState::Destroyed) {
+                commands.entity(entity).insert(GoldMine::destroyed());
+            }
+            continue;
+        }
+
+        if let Some(building) = building {
+            if matches!(
+                building.kind,
+                BuildingKind::Castle
+                    | BuildingKind::House
+                    | BuildingKind::Tent
+                    | BuildingKind::OrcHouse
+                    | BuildingKind::OrcTower
+                    | BuildingKind::Tower
+            ) {
+                if !destroyed {
+                    let mut entity_commands = commands.entity(entity);
+                    entity_commands
+                        .insert(DestroyedBuilding)
+                        .remove::<BuildingBurning>();
+                    audio_events.write(GameplayAudioEvent::BuildingCollapse);
+                    if matches!(building.kind, BuildingKind::Castle) {
+                        entity_commands.remove::<CastleCore>();
+                    }
+                    if matches!(
+                        building.kind,
+                        BuildingKind::House | BuildingKind::Tent | BuildingKind::OrcHouse
+                    ) {
+                        entity_commands.remove::<HouseResidence>();
+                    }
+                    if matches!(building.kind, BuildingKind::Tower | BuildingKind::OrcTower) {
+                        entity_commands.remove::<TowerWatchpost>();
+                    }
+                }
+                continue;
+            }
         }
 
         if is_sheep {
@@ -540,6 +712,28 @@ pub fn despawn_dead(
             }
         } else if let Some(cell) = npc_cell {
             occupancy.vacate(cell.0);
+        }
+
+        if matches!(npc_kind, Some(NpcKind::Goblin)) {
+            if let Some(transform) = transform {
+                let death_fx = commands
+                    .spawn((
+                        Name::new("GoblinDeathFx"),
+                        GoblinDeathFx::new(),
+                        crate::npcs::goblin::death_fx_sprite(&npc_assets),
+                        YSort { base_z: 1.76 },
+                        Transform::from_translation(transform.translation),
+                    ))
+                    .id();
+                commands.entity(map_root.0).add_child(death_fx);
+                spawn_world_item(
+                    &mut commands,
+                    map_root.0,
+                    ItemKind::Skull,
+                    1,
+                    transform.translation + Vec3::new(0.0, -CELL_SIZE.y * 0.1, 0.0),
+                );
+            }
         }
 
         if let (Some(death_drops), Some(transform)) = (death_drops, transform) {
@@ -683,10 +877,10 @@ pub fn sheep_ram_npcs(
 pub fn npcs_attack_animals(
     mut commands: Commands,
     time: Res<Time>,
-    clock: Res<GameClock>,
+    _clock: Res<GameClock>,
     mut damage: MessageWriter<DamageEvent>,
-    faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-    faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
+    _faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
+    _faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     mut npcs: Query<
         (
             Entity,
@@ -697,35 +891,38 @@ pub fn npcs_attack_animals(
             &PlayerId,
             &Relations,
             &NpcSkills,
+            Option<&Hunger>,
             &Sleep,
             &mut NpcMeleeAttack,
             Option<&EquippedTool>,
+            Option<&NpcBarrelExploding>,
+            Option<&NpcMeleeAttackPlan>,
         ),
         With<Npc>,
     >,
-    npc_support_q: Query<(Entity, &Transform, &Relations, &PlayerId), With<Npc>>,
-    other_npcs: Query<(Entity, &Transform, &PlayerId), With<Npc>>,
     buildings_q: Query<(Entity, &Transform, &PlayerId), With<Building>>,
-    animals_q: Query<
-        (Entity, &AnimalKind, &Transform, &Relations, Option<&TamedBy>),
-        (With<Animal>, Without<Npc>),
-    >,
 ) {
     for (
         npc_entity,
-        npc_tf,
-        npc_vision,
+        _npc_tf,
+        _npc_vision,
         npc_kind,
-        npc_look,
-        npc_owner,
-        npc_relations,
+        _npc_look,
+        _npc_owner,
+        _npc_relations,
         skills,
+        _hunger,
         sleep,
         mut attack,
         equipped,
+        exploding,
+        attack_plan,
     ) in &mut npcs
     {
-        if sleep.sleeping || matches!(npc_kind, NpcKind::Archer | NpcKind::Monk) {
+        if sleep.sleeping
+            || exploding.is_some()
+            || matches!(npc_kind, NpcKind::Archer | NpcKind::Monk | NpcKind::Tnt)
+        {
             continue;
         }
         let (damage_amount, cooldown_secs) = equipped
@@ -742,136 +939,112 @@ pub fn npcs_attack_animals(
         if !attack.cooldown.just_finished() {
             continue;
         }
-
-        let npc_pos = npc_tf.translation.truncate();
-        let mut best_target = None;
-        let mut best_dist_sq = attack.range * attack.range;
-
-        for (entity, _, tf, animal_relations, tamed_by) in &animals_q {
-            if entity == npc_entity {
-                continue;
-            }
-            if tamed_by.is_some_and(|tamed| tamed.0 == npc_entity) {
-                continue;
-            }
-            let animal_pos = tf.translation.truncate();
-            let effective_vision = Vision::new(
-                npc_vision.radius * clock.vision_multiplier(),
-                npc_vision.fov_deg,
-            );
-            if !can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
-                continue;
-            }
-            let directly_hostile = npc_relations
-                .tier_to_entity(entity, RelationClass::Animal)
-                .is_hostile();
-            let supports_ally = ally_needs_help(
-                npc_entity,
-                *npc_owner,
-                npc_pos,
-                animal_pos,
-                animal_relations,
-                &npc_support_q,
-                &faction_diplomacy,
-                &faction_power,
-            );
-            if !directly_hostile && !supports_ally {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(animal_pos);
-            if dist_sq <= best_dist_sq {
-                best_dist_sq = dist_sq;
-                best_target = Some(entity);
-            }
-        }
-
-        for (entity, tf, target_owner) in &other_npcs {
-            if entity == npc_entity || target_owner == npc_owner {
-                continue;
-            }
-            let status = effective_ai_status_between(
-                *npc_owner,
-                *target_owner,
-                &faction_diplomacy,
-                &faction_power,
-            );
-            if !matches!(status, FactionDiplomacyStatus::Enemy) {
-                continue;
-            }
-            let target_pos = tf.translation.truncate();
-            let effective_vision = Vision::new(
-                npc_vision.radius * clock.vision_multiplier(),
-                npc_vision.fov_deg,
-            );
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(target_pos);
-            if dist_sq <= best_dist_sq {
-                best_dist_sq = dist_sq;
-                best_target = Some(entity);
-            }
-        }
-
-        for (entity, tf, target_owner) in &buildings_q {
-            if target_owner == npc_owner {
-                continue;
-            }
-            let status = effective_ai_status_between(
-                *npc_owner,
-                *target_owner,
-                &faction_diplomacy,
-                &faction_power,
-            );
-            if !matches!(status, FactionDiplomacyStatus::Enemy) {
-                continue;
-            }
-            let target_pos = tf.translation.truncate();
-            let effective_vision = Vision::new(
-                npc_vision.radius * clock.vision_multiplier(),
-                npc_vision.fov_deg,
-            );
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(target_pos);
-            if dist_sq <= best_dist_sq {
-                best_dist_sq = dist_sq;
-                best_target = Some(entity);
-            }
-        }
-
-        if let Some(target) = best_target {
-            if matches!(npc_kind, NpcKind::Lancer) {
-                commands.entity(npc_entity).insert(NpcMeleeFx::new_lancer());
-            } else if matches!(npc_kind, NpcKind::Warrior) {
-                let variant = if rand::rng().random_bool(0.5) {
-                    NpcMeleeFxVariant::WarriorAttack1
+        if let Some(attack_plan) = attack_plan {
+            let target = attack_plan.target;
+            let melee_fx = match attack_plan.variant {
+                crate::npcs::NpcMeleeFxVariant::BarrelOpen => NpcMeleeFx::new_barrel(),
+                crate::npcs::NpcMeleeFxVariant::GoblinSword
+                | crate::npcs::NpcMeleeFxVariant::GoblinAxe
+                | crate::npcs::NpcMeleeFxVariant::GoblinHammer => {
+                    NpcMeleeFx::new_goblin(attack_plan.variant)
+                }
+                crate::npcs::NpcMeleeFxVariant::Lancer => NpcMeleeFx::new_lancer(),
+                crate::npcs::NpcMeleeFxVariant::Torch => NpcMeleeFx::new_torch(),
+                crate::npcs::NpcMeleeFxVariant::WarriorAttack1
+                | crate::npcs::NpcMeleeFxVariant::WarriorAttack2 => {
+                    NpcMeleeFx::new_warrior(attack_plan.variant)
+                }
+            };
+            commands.entity(npc_entity).insert(melee_fx);
+            let building_bonus =
+                if matches!(npc_kind, NpcKind::Torch) && buildings_q.get(target).is_ok() {
+                    commands.entity(target).insert(BuildingBurning::new());
+                    crate::npcs::torch_building_bonus_damage()
                 } else {
-                    NpcMeleeFxVariant::WarriorAttack2
+                    0
                 };
-                commands
-                    .entity(npc_entity)
-                    .insert(NpcMeleeFx::new_warrior(variant));
-            }
             damage.write(DamageEvent {
                 source: Some(npc_entity),
                 target,
-                amount: damage_amount,
+                amount: damage_amount + building_bonus,
             });
         }
+    }
+}
+
+pub fn release_pending_tnt_throws(
+    mut commands: Commands,
+    map_root: Res<MapRootEntity>,
+    combat_assets: Res<CombatAssets>,
+    mut q: Query<(Entity, &Transform, &NpcShootFx, &mut NpcPendingThrow), With<Npc>>,
+) {
+    for (entity, tf, shoot_fx, mut pending) in &mut q {
+        if pending.released || shoot_fx.timer.elapsed_secs() < pending.release_after_secs {
+            continue;
+        }
+
+        let start = tf.translation + Vec3::new(0.0, CELL_SIZE.y * 0.28, 0.04);
+        let distance = start.truncate().distance(pending.end.truncate()).max(1.0);
+        let flight_secs = (distance / ARROW_PROJECTILE_SPEED)
+            .clamp(ARROW_PROJECTILE_MIN_SECS, ARROW_PROJECTILE_MAX_SECS);
+        let arc_t = (distance / (CELL_SIZE.x * 6.0)).clamp(0.0, 1.0);
+        let arc_height = ARROW_PROJECTILE_ARC_HEIGHT_MIN
+            + (ARROW_PROJECTILE_ARC_HEIGHT_MAX - ARROW_PROJECTILE_ARC_HEIGHT_MIN)
+                * arc_t.powf(0.85);
+        let dir = (pending.end.truncate() - start.truncate()).normalize_or_zero();
+        let rotation = if dir.length_squared() > 0.0001 {
+            Quat::from_rotation_z(dir.y.atan2(dir.x))
+        } else {
+            Quat::IDENTITY
+        };
+        let projectile = commands
+            .spawn((
+                Name::new("DynamiteProjectile"),
+                Sprite {
+                    image: combat_assets.dynamite.clone(),
+                    texture_atlas: Some(TextureAtlas {
+                        layout: combat_assets.dynamite_layout.clone(),
+                        index: 0,
+                    }),
+                    custom_size: Some(Vec2::splat(ARROW_PROJECTILE_WIDTH * 1.2)),
+                    ..default()
+                },
+                YSort {
+                    base_z: ARROW_PROJECTILE_BASE_Z,
+                },
+                Transform {
+                    translation: start,
+                    rotation,
+                    ..default()
+                },
+                ArrowProjectile {
+                    source: Some(entity),
+                    target: pending.target,
+                    damage: pending.damage,
+                    start,
+                    end: pending.end,
+                    fallback_end: pending.fallback_end,
+                    arc_height,
+                    kind: ArrowProjectileKind::Dynamite,
+                    timer: Timer::from_seconds(flight_secs, TimerMode::Once),
+                },
+            ))
+            .id();
+        commands.entity(map_root.0).add_child(projectile);
+        pending.released = true;
+        commands.entity(entity).remove::<NpcPendingThrow>();
     }
 }
 
 pub fn npc_ranged_attack_targets(
     mut commands: Commands,
     time: Res<Time>,
-    clock: Res<GameClock>,
+    _clock: Res<GameClock>,
     map_root: Res<MapRootEntity>,
     combat_assets: Res<CombatAssets>,
     velocity_cache: Res<ProjectileVelocityCache>,
-    faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-    faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
+    _faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
+    _faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     mut npcs: Query<
         (
             Entity,
@@ -879,46 +1052,47 @@ pub fn npc_ranged_attack_targets(
             &Vision,
             &LookDirection,
             &PlayerId,
+            &NpcKind,
             &Relations,
             &NpcSkills,
             &Sleep,
             &mut Inventory,
             &mut NpcRangedAttack,
-            Option<&NpcFireArrowSkill>,
             Option<&StationedAt>,
+            Option<&NpcRangedAttackPlan>,
         ),
         With<Npc>,
     >,
-    npc_support_q: Query<(Entity, &Transform, &Relations, &PlayerId), With<Npc>>,
-    other_npcs: Query<(Entity, &Transform, &PlayerId, &NpcKind), With<Npc>>,
-    buildings_q: Query<(Entity, &Transform, &PlayerId), With<Building>>,
-    animals_q: Query<
-        (Entity, &AnimalKind, &Transform, &Relations, Option<&TamedBy>),
-        (With<Animal>, Without<Npc>),
+    active_towers: Query<
+        (),
+        (
+            With<Building>,
+            With<TowerWatchpost>,
+            Without<BuildingUpgrade>,
+        ),
     >,
-    active_towers: Query<(), (With<Building>, With<TowerWatchpost>, Without<BuildingUpgrade>)>,
     target_positions: Query<&Transform>,
 ) {
     for (
         npc_entity,
         npc_tf,
-        npc_vision,
-        npc_look,
+        _npc_vision,
+        _npc_look,
         npc_owner,
-        npc_relations,
+        npc_kind,
+        _npc_relations,
         skills,
         sleep,
         mut inventory,
         mut attack,
-        fire_arrow_skill,
         stationed_at,
+        attack_plan,
     ) in &mut npcs
     {
         if sleep.sleeping || inventory.count(attack.ammo_kind) < attack.ammo_per_shot {
             continue;
         }
 
-        let low_ammo = inventory.count(attack.ammo_kind) <= NPC_ARCHER_LOW_AMMO_THRESHOLD;
         let cooldown_secs =
             (attack.base_cooldown_secs / (1.0 + skills.shooting as f32 * 0.04)).max(0.3);
         let tower_bonus = stationed_at
@@ -934,112 +1108,10 @@ pub fn npc_ranged_attack_targets(
         if !attack.cooldown.just_finished() {
             continue;
         }
-
-        let npc_pos = npc_tf.translation.truncate();
-        let effective_vision = Vision::new(
-            npc_vision.radius * clock.vision_multiplier(),
-            npc_vision.fov_deg,
-        );
-        let mut best_target = None;
-        let mut best_score: Option<(u8, u32, i32)> = None;
-
-        for (entity, animal_kind, tf, animal_relations, tamed_by) in &animals_q {
-            if entity == npc_entity || tamed_by.is_some_and(|tamed| tamed.0 == npc_entity) {
-                continue;
-            }
-            let animal_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
-                continue;
-            }
-            let directly_hostile = npc_relations
-                .tier_to_entity(entity, RelationClass::Animal)
-                .is_hostile();
-            let supports_ally = ally_needs_help(
-                npc_entity,
-                *npc_owner,
-                npc_pos,
-                animal_pos,
-                animal_relations,
-                &npc_support_q,
-                &faction_diplomacy,
-                &faction_power,
-            );
-            if !directly_hostile && !supports_ally {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(animal_pos);
-            let score = (
-                2,
-                match animal_kind {
-                    AnimalKind::Sheep => 0,
-                    AnimalKind::Duck => 1,
-                },
-                dist_sq.round() as i32,
-            );
-            if dist_sq <= attack.range * attack.range
-                && best_score.is_none_or(|best| score < best)
-            {
-                best_score = Some(score);
-                best_target = Some(entity);
-            }
-        }
-
-        for (entity, tf, target_owner, target_kind) in &other_npcs {
-            if entity == npc_entity || target_owner == npc_owner {
-                continue;
-            }
-            if !matches!(
-                effective_ai_status_between(*npc_owner, *target_owner, &faction_diplomacy, &faction_power),
-                FactionDiplomacyStatus::Enemy
-            ) {
-                continue;
-            }
-            let target_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(target_pos);
-            let priority = if matches!(target_kind, NpcKind::Archer) { 1 } else { 0 };
-            let close_bonus = if dist_sq <= (CELL_SIZE.x * 2.4).powi(2) { 0 } else { 1 };
-            let score = (priority, close_bonus, dist_sq.round() as i32);
-            if dist_sq <= attack.range * attack.range
-                && best_score.is_none_or(|best| score < best)
-            {
-                best_score = Some(score);
-                best_target = Some(entity);
-            }
-        }
-
-        if !low_ammo {
-            for (entity, tf, target_owner) in &buildings_q {
-            if target_owner == npc_owner {
-                continue;
-            }
-            if !matches!(
-                effective_ai_status_between(*npc_owner, *target_owner, &faction_diplomacy, &faction_power),
-                FactionDiplomacyStatus::Enemy
-            ) {
-                continue;
-            }
-            let target_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
-                continue;
-            }
-            let dist_sq = npc_pos.distance_squared(target_pos);
-                let score = (4, 0, dist_sq.round() as i32);
-                if dist_sq <= attack.range * attack.range
-                    && best_score.is_none_or(|best| score < best)
-                {
-                    best_score = Some(score);
-                    best_target = Some(entity);
-                }
-            }
-        }
-
-        if let Some(target) = best_target {
+        if let Some(attack_plan) = attack_plan {
+            let target = attack_plan.target;
             let missing = inventory.remove_item(attack.ammo_kind, attack.ammo_per_shot);
             if missing == 0 {
-                commands.entity(npc_entity).insert(NpcShootFx::new_archer());
                 let Ok(target_tf) = target_positions.get(target) else {
                     continue;
                 };
@@ -1067,6 +1139,22 @@ pub fn npc_ranged_attack_targets(
                         rng.random_range(-GROUND_IMPACT_SPREAD..=GROUND_IMPACT_SPREAD),
                         0.0,
                     );
+                if matches!(npc_kind, NpcKind::Tnt) {
+                    commands.entity(npc_entity).insert((
+                        NpcShootFx::new_tnt(),
+                        NpcPendingThrow {
+                            target,
+                            owner: *npc_owner,
+                            damage: damage_amount,
+                            end: tracked_end,
+                            fallback_end,
+                            release_after_secs: crate::npcs::tnt_throw_release_secs(),
+                            released: false,
+                        },
+                    ));
+                    continue;
+                }
+                commands.entity(npc_entity).insert(NpcShootFx::new_archer());
                 let distance = start.truncate().distance(tracked_end.truncate()).max(1.0);
                 let flight_secs = (distance / ARROW_PROJECTILE_SPEED)
                     .clamp(ARROW_PROJECTILE_MIN_SECS, ARROW_PROJECTILE_MAX_SECS);
@@ -1085,7 +1173,10 @@ pub fn npc_ranged_attack_targets(
                         Name::new("ArrowProjectile"),
                         Sprite {
                             image: combat_assets.arrow.clone(),
-                            custom_size: Some(Vec2::new(ARROW_PROJECTILE_WIDTH, ARROW_PROJECTILE_WIDTH * 0.42)),
+                            custom_size: Some(Vec2::new(
+                                ARROW_PROJECTILE_WIDTH,
+                                ARROW_PROJECTILE_WIDTH * 0.42,
+                            )),
                             ..default()
                         },
                         YSort {
@@ -1104,13 +1195,7 @@ pub fn npc_ranged_attack_targets(
                             end: tracked_end,
                             fallback_end,
                             arc_height,
-                            kind: if matches!(attack.projectile_kind, ArrowProjectileKind::Fire)
-                                && fire_arrow_skill.is_some()
-                            {
-                                ArrowProjectileKind::Fire
-                            } else {
-                                ArrowProjectileKind::Normal
-                            },
+                            kind: attack_plan.projectile_kind,
                             timer: Timer::from_seconds(flight_secs, TimerMode::Once),
                         },
                     ))
@@ -1121,7 +1206,7 @@ pub fn npc_ranged_attack_targets(
     }
 }
 
-fn ally_needs_help(
+pub(crate) fn ally_needs_help(
     self_entity: Entity,
     self_owner: PlayerId,
     self_pos: Vec2,

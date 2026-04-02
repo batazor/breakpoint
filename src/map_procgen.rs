@@ -5,7 +5,7 @@ use bevy_ghx_proc_gen::proc_gen::{
     generator::{
         RngMode,
         builder::GeneratorBuilder,
-        model::{ModelCollection, ModelRotation},
+        model::ModelCollection,
         rules::RulesBuilder,
         socket::{SocketCollection, SocketsCartesian2D},
     },
@@ -15,7 +15,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::map::TileKind;
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MapGenConfig {
     pub seed: Option<u64>,
     pub retry_count: u32,
@@ -27,8 +27,6 @@ pub struct MapGenConfig {
     pub mountain_core_weight: f32,
     pub mountain_ridge_weight: f32,
     pub mountain_corner_weight: f32,
-    pub anchor_spacing: u32,
-    pub anchor_jitter: u32,
     pub water_region_count: u32,
     pub mountain_region_count: u32,
     pub water_radius_min: f32,
@@ -43,7 +41,7 @@ impl Default for MapGenConfig {
         Self {
             seed: None,
             retry_count: 256,
-            water_weight: 0.92,
+            water_weight: 1.08,
             grass_weight: 0.92,
             sand_weight: 0.10,
             shore_straight_weight: 0.42,
@@ -51,12 +49,10 @@ impl Default for MapGenConfig {
             mountain_core_weight: 0.08,
             mountain_ridge_weight: 0.12,
             mountain_corner_weight: 0.10,
-            anchor_spacing: 5,
-            anchor_jitter: 2,
-            water_region_count: 18,
+            water_region_count: 27,
             mountain_region_count: 11,
-            water_radius_min: 0.12,
-            water_radius_max: 0.26,
+            water_radius_min: 0.15,
+            water_radius_max: 0.31,
             mountain_radius_min: 0.07,
             mountain_radius_max: 0.16,
             biome_noise_frequency: 3.9,
@@ -67,8 +63,6 @@ impl Default for MapGenConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BiomeModel {
     Water,
-    Shore,
-    Sand,
     Grass,
     Mountains,
 }
@@ -77,8 +71,6 @@ impl BiomeModel {
     fn to_tile(self) -> TileKind {
         match self {
             BiomeModel::Water => TileKind::Water,
-            BiomeModel::Shore => TileKind::Shore,
-            BiomeModel::Sand => TileKind::Sand,
             BiomeModel::Grass => TileKind::Grass,
             BiomeModel::Mountains => TileKind::Mountains,
         }
@@ -107,6 +99,13 @@ struct BiomeField {
     mountain_noise_seed: u64,
     fertility_noise_seed: u64,
     frequency: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BiomeSampleProfile {
+    base: BaseBiome,
+    water_signal: f32,
+    mountain_signal: f32,
 }
 
 pub fn generate_tiles_procgen(
@@ -144,42 +143,6 @@ pub fn generate_tiles_procgen(
         SocketsCartesian2D::Mono(land)
             .to_template()
             .with_weight(config.grass_weight),
-    );
-    register_model(
-        &mut models,
-        &mut palette,
-        BiomeModel::Sand,
-        SocketsCartesian2D::Mono(coast)
-            .to_template()
-            .with_weight(config.sand_weight),
-    );
-    register_model(
-        &mut models,
-        &mut palette,
-        BiomeModel::Shore,
-        SocketsCartesian2D::Simple {
-            x_pos: coast,
-            x_neg: coast,
-            y_pos: land,
-            y_neg: land,
-        }
-        .to_template()
-        .with_all_rotations()
-        .with_weight(config.shore_straight_weight),
-    );
-    register_model(
-        &mut models,
-        &mut palette,
-        BiomeModel::Shore,
-        SocketsCartesian2D::Simple {
-            x_pos: coast,
-            x_neg: land,
-            y_pos: coast,
-            y_neg: land,
-        }
-        .to_template()
-        .with_all_rotations()
-        .with_weight(config.shore_corner_weight),
     );
     register_model(
         &mut models,
@@ -225,15 +188,12 @@ pub fn generate_tiles_procgen(
     let grid = CartesianGrid::new_cartesian_2d(grid_cells.x, grid_cells.y, false, false);
     let seed = config.seed.unwrap_or_else(rand::random::<u64>);
     let field = BiomeField::new(grid_cells, config, seed);
-    let initial_nodes = build_initial_nodes(grid_cells, &palette, config, &field);
 
     let mut generator = GeneratorBuilder::new()
         .with_rules(rules)
         .with_grid(grid)
         .with_rng(RngMode::Seeded(seed))
         .with_max_retry_count(config.retry_count)
-        .with_initial_nodes(initial_nodes)
-        .map_err(|err| format!("failed to seed generator: {err}"))?
         .build()
         .map_err(|err| format!("failed to build generator: {err}"))?;
 
@@ -257,7 +217,9 @@ pub fn generate_tiles_procgen(
         }
     }
 
-    Ok(tiles)
+    let tiles = apply_biome_field_bias(grid_cells, tiles, &field);
+    let tiles = smooth_water_bodies(grid_cells, tiles);
+    Ok(apply_coastal_transitions(grid_cells, tiles, config))
 }
 
 pub fn generate_tiles_fallback(grid_cells: UVec2, config: &MapGenConfig) -> Vec<TileKind> {
@@ -276,7 +238,8 @@ pub fn generate_tiles_fallback(grid_cells: UVec2, config: &MapGenConfig) -> Vec<
         }
     }
 
-    tiles
+    let tiles = smooth_water_bodies(grid_cells, tiles);
+    apply_coastal_transitions(grid_cells, tiles, config)
 }
 
 fn register_model(
@@ -293,91 +256,194 @@ fn register_model(
     }
 }
 
-fn build_initial_nodes(
+fn apply_biome_field_bias(
     grid_cells: UVec2,
-    palette: &[BiomeModel],
-    config: &MapGenConfig,
+    mut tiles: Vec<TileKind>,
     field: &BiomeField,
-) -> Vec<((u32, u32), (usize, ModelRotation))> {
-    let grass = first_model_index(palette, BiomeModel::Grass);
-    let water = first_model_index(palette, BiomeModel::Water);
-    let mountain = first_model_index(palette, BiomeModel::Mountains);
-
-    let mut initial_nodes = Vec::new();
-    let spacing = config.anchor_spacing.max(2);
-    let jitter = config.anchor_jitter.min(spacing.saturating_sub(1));
-
-    for y0 in (0..grid_cells.y).step_by(spacing as usize) {
-        for x0 in (0..grid_cells.x).step_by(spacing as usize) {
-            let jittered = field.jittered_anchor(grid_cells, UVec2::new(x0, y0), jitter);
-            let model = match field.sample_base(grid_cells, jittered) {
-                BaseBiome::Water => water,
-                BaseBiome::Grass => grass,
-                BaseBiome::Mountains => mountain,
+) -> Vec<TileKind> {
+    for y in 0..grid_cells.y {
+        for x in 0..grid_cells.x {
+            let idx = (y * grid_cells.x + x) as usize;
+            let profile = field.sample_profile(grid_cells, UVec2::new(x, y));
+            let current = tiles[idx];
+            let target = match profile.base {
+                BaseBiome::Water => TileKind::Water,
+                BaseBiome::Grass => TileKind::Grass,
+                BaseBiome::Mountains => TileKind::Mountains,
             };
-            initial_nodes.push(((jittered.x, jittered.y), (model, ModelRotation::Rot0)));
+
+            if current == target {
+                continue;
+            }
+
+            let noise = hash01(
+                field.fertility_noise_seed ^ 0xB1A5_5EEDu64,
+                x as i32,
+                y as i32,
+            );
+            let next = match (current, target) {
+                (_, TileKind::Water) if profile.water_signal > 0.95 => Some(TileKind::Water),
+                (TileKind::Grass, TileKind::Water)
+                    if profile.water_signal > 0.78 && noise < 0.68 =>
+                {
+                    Some(TileKind::Water)
+                }
+                (_, TileKind::Mountains) if profile.mountain_signal > 1.08 => {
+                    Some(TileKind::Mountains)
+                }
+                (TileKind::Grass, TileKind::Mountains)
+                    if profile.mountain_signal > 0.84 && noise < 0.62 =>
+                {
+                    Some(TileKind::Mountains)
+                }
+                (TileKind::Water, TileKind::Grass)
+                    if profile.water_signal < 0.60 && noise < 0.40 =>
+                {
+                    Some(TileKind::Grass)
+                }
+                (TileKind::Mountains, TileKind::Grass)
+                    if profile.mountain_signal < 0.72 && noise < 0.44 =>
+                {
+                    Some(TileKind::Grass)
+                }
+                _ => None,
+            };
+
+            if let Some(next) = next {
+                tiles[idx] = next;
+            }
         }
     }
 
-    for source in &field.water_regions {
-        for cell in source_anchor_cells(source, grid_cells, water) {
-            initial_nodes.push(cell);
-        }
-    }
-    for source in &field.mountain_regions {
-        for cell in source_anchor_cells(source, grid_cells, mountain) {
-            initial_nodes.push(cell);
-        }
-    }
-
-    initial_nodes.sort_unstable_by_key(|((x, y), _)| (*y, *x));
-    initial_nodes.dedup_by_key(|entry| entry.0);
-    initial_nodes
+    tiles
 }
 
-fn source_anchor_cells(
-    source: &RegionSource,
+fn apply_coastal_transitions(
     grid_cells: UVec2,
-    model_index: usize,
-) -> Vec<((u32, u32), (usize, ModelRotation))> {
-    let center = normalized_to_cell(source.center, grid_cells);
-    let mut cells = vec![(center, (model_index, ModelRotation::Rot0))];
-    let radius_cells = (source.radius * grid_cells.x.min(grid_cells.y) as f32 * 0.35)
-        .round()
-        .clamp(1.0, 3.0) as i32;
+    mut tiles: Vec<TileKind>,
+    config: &MapGenConfig,
+) -> Vec<TileKind> {
+    let original = tiles.clone();
+    let sand_noise_seed = config.seed.unwrap_or(0x51A0_D51Au64) ^ 0xA11C_E123_0004u64;
 
-    for dy in -radius_cells..=radius_cells {
-        for dx in -radius_cells..=radius_cells {
-            if dx * dx + dy * dy > radius_cells * radius_cells {
+    for y in 0..grid_cells.y as i32 {
+        for x in 0..grid_cells.x as i32 {
+            let idx = (y as u32 * grid_cells.x + x as u32) as usize;
+            let kind = original[idx];
+            if kind != TileKind::Grass {
                 continue;
             }
 
-            let x = center.0 as i32 + dx;
-            let y = center.1 as i32 + dy;
-            if x < 0 || y < 0 || x as u32 >= grid_cells.x || y as u32 >= grid_cells.y {
+            let mut orthogonal_water = 0;
+            let mut diagonal_water = 0;
+            let mut nearby_water = 0;
+
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= grid_cells.x as i32 || ny >= grid_cells.y as i32 {
+                        continue;
+                    }
+
+                    let neighbor = original[(ny as u32 * grid_cells.x + nx as u32) as usize];
+                    if neighbor != TileKind::Water {
+                        continue;
+                    }
+
+                    nearby_water += 1;
+                    if dx == 0 || dy == 0 {
+                        orthogonal_water += 1;
+                    } else {
+                        diagonal_water += 1;
+                    }
+                }
+            }
+
+            let shore_bias = config.shore_straight_weight
+                + orthogonal_water as f32 * 0.10
+                + diagonal_water as f32 * 0.04;
+            if orthogonal_water > 0
+                && hash01(sand_noise_seed ^ 0x5A0E_1111u64, x, y) < shore_bias.clamp(0.0, 0.98)
+            {
+                tiles[idx] = TileKind::Shore;
                 continue;
             }
-            cells.push(((x as u32, y as u32), (model_index, ModelRotation::Rot0)));
+
+            if diagonal_water == 0 {
+                continue;
+            }
+
+            let sand_roll = hash01(sand_noise_seed, x, y);
+            let sand_bias = config.sand_weight
+                + config.shore_corner_weight * 0.35
+                + diagonal_water as f32 * 0.08
+                + nearby_water as f32 * 0.02;
+            if sand_roll < sand_bias.clamp(0.0, 0.95) {
+                tiles[idx] = TileKind::Sand;
+            }
         }
     }
 
-    cells
+    tiles
 }
 
-fn normalized_to_cell(position: Vec2, grid_cells: UVec2) -> (u32, u32) {
-    let x = (position.x.clamp(0.0, 0.9999) * grid_cells.x as f32).floor() as u32;
-    let y = (position.y.clamp(0.0, 0.9999) * grid_cells.y as f32).floor() as u32;
-    (
-        x.min(grid_cells.x.saturating_sub(1)),
-        y.min(grid_cells.y.saturating_sub(1)),
-    )
-}
+fn smooth_water_bodies(grid_cells: UVec2, tiles: Vec<TileKind>) -> Vec<TileKind> {
+    let mut smoothed = tiles.clone();
 
-fn first_model_index(palette: &[BiomeModel], kind: BiomeModel) -> usize {
-    palette
-        .iter()
-        .position(|candidate| *candidate == kind)
-        .expect("procgen palette must contain required biome model")
+    for y in 0..grid_cells.y as i32 {
+        for x in 0..grid_cells.x as i32 {
+            let idx = (y as u32 * grid_cells.x + x as u32) as usize;
+            let kind = tiles[idx];
+            let mut orthogonal_water = 0;
+            let mut nearby_water = 0;
+
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= grid_cells.x as i32 || ny >= grid_cells.y as i32 {
+                    continue;
+                }
+                let neighbor = tiles[(ny as u32 * grid_cells.x + nx as u32) as usize];
+                if neighbor == TileKind::Water {
+                    orthogonal_water += 1;
+                }
+            }
+
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= grid_cells.x as i32 || ny >= grid_cells.y as i32 {
+                        continue;
+                    }
+                    let neighbor = tiles[(ny as u32 * grid_cells.x + nx as u32) as usize];
+                    if neighbor == TileKind::Water {
+                        nearby_water += 1;
+                    }
+                }
+            }
+
+            match kind {
+                TileKind::Water if orthogonal_water <= 1 && nearby_water <= 2 => {
+                    smoothed[idx] = TileKind::Grass;
+                }
+                TileKind::Grass if orthogonal_water >= 3 || nearby_water >= 5 => {
+                    smoothed[idx] = TileKind::Water;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    smoothed
 }
 
 impl BiomeField {
@@ -412,32 +478,11 @@ impl BiomeField {
         }
     }
 
-    fn jittered_anchor(&self, grid_cells: UVec2, base: UVec2, jitter: u32) -> UVec2 {
-        if jitter == 0 {
-            return base.min(grid_cells.saturating_sub(UVec2::ONE));
-        }
-
-        let jx = hash_range(
-            self.fertility_noise_seed,
-            base.x,
-            base.y,
-            jitter.saturating_mul(2).saturating_add(1),
-        ) as i32
-            - jitter as i32;
-        let jy = hash_range(
-            self.fertility_noise_seed ^ 0x55AA_00FFu64,
-            base.x,
-            base.y,
-            jitter.saturating_mul(2).saturating_add(1),
-        ) as i32
-            - jitter as i32;
-
-        let x = (base.x as i32 + jx).clamp(0, grid_cells.x.saturating_sub(1) as i32) as u32;
-        let y = (base.y as i32 + jy).clamp(0, grid_cells.y.saturating_sub(1) as i32) as u32;
-        UVec2::new(x, y)
+    fn sample_base(&self, grid_cells: UVec2, cell: UVec2) -> BaseBiome {
+        self.sample_profile(grid_cells, cell).base
     }
 
-    fn sample_base(&self, grid_cells: UVec2, cell: UVec2) -> BaseBiome {
+    fn sample_profile(&self, grid_cells: UVec2, cell: UVec2) -> BiomeSampleProfile {
         let p = Vec2::new(
             (cell.x as f32 + 0.5) / grid_cells.x.max(1) as f32,
             (cell.y as f32 + 0.5) / grid_cells.y.max(1) as f32,
@@ -449,12 +494,18 @@ impl BiomeField {
             + fbm_noise(self.mountain_noise_seed, p * (self.frequency * 0.9), 4) * 0.58;
         let fertility = fbm_noise(self.fertility_noise_seed, p * (self.frequency * 0.7), 3);
 
-        if water_signal > 0.68 && water_signal > mountain_signal + 0.08 {
+        let base = if water_signal > 0.68 && water_signal > mountain_signal + 0.08 {
             BaseBiome::Water
         } else if mountain_signal + fertility * 0.18 > 0.88 {
             BaseBiome::Mountains
         } else {
             BaseBiome::Grass
+        };
+
+        BiomeSampleProfile {
+            base,
+            water_signal,
+            mountain_signal,
         }
     }
 
@@ -532,13 +583,6 @@ fn hash01(seed: u64, x: i32, y: i32) -> f32 {
         seed ^ x.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ y.wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
     );
     (mixed >> 40) as f32 / (1u64 << 24) as f32
-}
-
-fn hash_range(seed: u64, x: u32, y: u32, limit: u32) -> u32 {
-    if limit <= 1 {
-        return 0;
-    }
-    (splitmix64(seed ^ ((x as u64) << 32) ^ y as u64) % limit as u64) as u32
 }
 
 fn splitmix64(mut value: u64) -> u64 {

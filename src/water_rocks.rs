@@ -6,7 +6,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{
     gatherables::{StoneSource, StoneSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, cell_center_local},
+    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, cell_center_local},
     map_procgen::MapGenConfig,
 };
 
@@ -71,6 +71,7 @@ pub fn setup_water_rocks(
     asset_server: Res<AssetServer>,
     mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
     tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
@@ -95,22 +96,14 @@ pub fn setup_water_rocks(
     let mut rng = StdRng::seed_from_u64(seed);
     let mut candidates = Vec::new();
 
-    for y in 0..tilemap.height as i32 {
-        for x in 0..tilemap.width as i32 {
-            let cell = IVec2::new(x, y);
-            if tilemap.get(cell) != Some(TileKind::Water) {
-                continue;
-            }
-
-            let shore_score = water_rock_score(&tilemap, cell, WATER_ROCK_SEARCH_RADIUS);
-            if shore_score <= 0.0 {
-                continue;
-            }
-
-            let placement_score =
-                shore_score * rng.random_range(0.8..=1.2) * local_noise(seed, cell);
-            candidates.push((placement_score, cell));
+    for &cell in &world_seed_candidates.water_rock_cells {
+        let shore_score = water_rock_score(&tilemap, cell, WATER_ROCK_SEARCH_RADIUS);
+        if shore_score <= 0.0 {
+            continue;
         }
+
+        let placement_score = shore_score * rng.random_range(0.8..=1.2) * local_noise(seed, cell);
+        candidates.push((placement_score, cell));
     }
 
     candidates.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));

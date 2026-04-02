@@ -1,0 +1,91 @@
+house:
+  default: 55
+  rules:
+    - when:
+        housing_eq: 0
+        food_gte: 50
+      score: 150
+    - when:
+        population_per_house_gte: 5
+      score: 125
+
+orc_house:
+  default: 55
+  rules:
+    - when:
+        housing_eq: 0
+        food_gte: 50
+      score: 150
+    - when:
+        population_per_house_gte: 5
+      score: 125
+
+garden:
+  default: 44
+  rules:
+    - when:
+        food_lte: 24
+        garden_count_eq: 0
+      score: 170
+    - when:
+        food_lte: 24
+      score: 132
+    - when:
+        food_lte: 60
+        population_lte: 4
+        garden_count_lt: 1
+      score: 142
+    - when:
+        food_lte: 60
+        population_gt: 4
+        garden_count_lt: 2
+      score: 142
+    - when:
+        food_lte: 60
+      score: 58
+
+tower:
+  formula:
+    kind: base_plus_capped_metric
+    base: 120
+    metric: threat
+    cap: 80
+
+orc_tower:
+  formula:
+    kind: base_plus_capped_metric
+    base: 120
+    metric: threat
+    cap: 80
+
+barracks:
+  default: 56
+  rules:
+    - when:
+        barracks_count_eq: 0
+        threat_gte: 40
+      score: 188
+    - when:
+        barracks_count_eq: 0
+      score: 110
+
+archery:
+  default: 52
+  rules:
+    - when:
+        archery_count_eq: 0
+      score: 105
+
+monastery:
+  default: 34
+  rules:
+    - when:
+        wounded_gte: 2
+      score: 102
+
+castle:
+  default: 45
+  rules:
+    - when:
+        castle_count_eq: 0
+      score: 140

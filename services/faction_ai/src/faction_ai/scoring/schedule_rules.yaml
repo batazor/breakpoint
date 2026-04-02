@@ -1,0 +1,89 @@
+rest_bands:
+  - rest_lt: 25
+    min_sleep_hours: 10
+  - rest_lt: 50
+    min_sleep_hours: 9
+  - min_sleep_hours: 8
+
+free_hours:
+  pawn: 2
+  monk: 2
+  default: 1
+
+sleep_windows:
+  overnight:
+    start: 0
+    end_exclusive: 6
+  late_night:
+    start: 22
+    end_exclusive: 24
+
+work_requirements:
+  monk:
+    ranges:
+      - start: 8
+        end_exclusive: 18
+        min_hours: 6
+  pawn:
+    ranges:
+      - start: 8
+        end_exclusive: 18
+        min_hours: 7
+  human_combat:
+    ranges:
+      - start: 9
+        end_exclusive: 18
+        min_hours: 5
+    threat_rules:
+      - threat_gte: 80
+        range:
+          start: 18
+          end_exclusive: 24
+          min_hours: 3
+  orc_combat:
+    ranges:
+      - start: 10
+        end_exclusive: 18
+        min_hours: 4
+    threat_rules:
+      - threat_gte: 60
+        range:
+          start: 17
+          end_exclusive: 24
+          min_hours: 4
+
+objective_weights:
+  overnight_sleep:
+    start: 0
+    end_inclusive: 5
+    activity: sleep
+    weight: 5
+  late_sleep:
+    start: 22
+    end_inclusive: 23
+    activity: sleep
+    weight: 5
+  daytime_work:
+    start: 8
+    end_inclusive: 17
+    activity: work
+    weight: 4
+  evening_free:
+    start: 18
+    end_inclusive: 21
+    activity: free
+    weight: 2
+  elevated_threat_evening_work:
+    start: 18
+    end_inclusive: 23
+    activity: work
+    weight: 3
+    when:
+      threat_gte: 80
+      role_group: combat_any
+
+rationales:
+  pawn: "Keep a stable workday, preserve night sleep, and leave a small personal-time buffer."
+  monk: "Reserve daylight hours for support duties while preserving sleep stability."
+  elevated_threat_human_combat: "Shift part of the schedule toward evening readiness because local threat is elevated."
+  default: "Balance sleep, useful work, and a limited amount of free time."

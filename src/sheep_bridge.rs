@@ -2,21 +2,24 @@
 
 use bevy::prelude::*;
 use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
+use std::sync::{Arc, RwLock};
 
 use sheep::{
-    INITIAL_SHEEP, MoverOccupancy, SheepGridLayout, SheepMapParent, SheepSpawnPending,
-    SheepTerrain, SheepTerrainRes,
+    INITIAL_SHEEP, MoverOccupancy, SheepMapParent, SheepSpawnPending, SheepTerrain, SheepTerrainRes,
 };
 
-use crate::map::{CELL_SIZE, GRID_CELLS, MapRootEntity, TileKind, TileMap, grass_cells};
+use crate::map::{MapRootEntity, TileKind, TileMap, WorldSeedCandidates};
 use crate::map_procgen::MapGenConfig;
 use crate::trees::TreeCells;
 
-struct TileMapTerrain(TileMap);
+#[derive(Resource, Clone)]
+pub struct SheepTerrainRuntime(pub Arc<RwLock<TileMap>>);
 
-impl SheepTerrain for TileMapTerrain {
+struct TileMapTerrainRuntime(Arc<RwLock<TileMap>>);
+
+impl SheepTerrain for TileMapTerrainRuntime {
     fn is_grass(&self, cell: IVec2) -> bool {
-        self.0.get(cell) == Some(TileKind::Grass)
+        self.0.read().ok().and_then(|map| map.get(cell)) == Some(TileKind::Grass)
     }
 
     fn try_random_grass_neighbor(&self, from: IVec2) -> Option<IVec2> {
@@ -35,24 +38,25 @@ impl SheepTerrain for TileMapTerrain {
 pub fn setup_sheep_world(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     occupancy: Res<MoverOccupancy>,
     map_gen: Res<MapGenConfig>,
     tree_cells: Option<Res<TreeCells>>,
 ) {
-    commands.insert_resource(SheepTerrainRes(Box::new(TileMapTerrain(tilemap.clone()))));
-    commands.insert_resource(SheepGridLayout {
-        grid_cells: GRID_CELLS,
-        cell_size: CELL_SIZE,
-    });
+    let runtime = SheepTerrainRuntime(Arc::new(RwLock::new(tilemap.clone())));
+    commands.insert_resource(runtime.clone());
+    commands.insert_resource(SheepTerrainRes(Box::new(TileMapTerrainRuntime(
+        runtime.0.clone(),
+    ))));
     commands.insert_resource(SheepMapParent(map_root.0));
 
-    let grass = grass_cells(&tilemap);
     let tree_cells = tree_cells
         .as_ref()
         .map(|cells| cells.0.as_slice())
         .unwrap_or(&[]);
-    let candidates: Vec<IVec2> = grass
+    let candidates: Vec<IVec2> = world_seed_candidates
+        .sheep_cells
         .iter()
         .copied()
         .filter(|cell| occupancy.is_free(*cell) && !tree_cells.contains(cell))
@@ -64,6 +68,18 @@ pub fn setup_sheep_world(
 
     if !cells.is_empty() {
         commands.insert_resource(SheepSpawnPending(cells));
+    }
+}
+
+pub fn sync_sheep_terrain_bridge(tilemap: Res<TileMap>, runtime: Option<Res<SheepTerrainRuntime>>) {
+    if !tilemap.is_changed() {
+        return;
+    }
+    let Some(runtime) = runtime else {
+        return;
+    };
+    if let Ok(mut map) = runtime.0.write() {
+        *map = tilemap.clone();
     }
 }
 

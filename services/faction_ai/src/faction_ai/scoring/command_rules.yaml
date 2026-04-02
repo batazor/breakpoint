@@ -1,0 +1,32 @@
+primary:
+  - command: defend
+    priority: 150
+    rationale: "Hostile power near the faction is high; units should consolidate around defenses."
+    when:
+      threat_gte: 90
+  - command: recover
+    priority: 120
+    rationale: "Too many allies are wounded; pause risky advances and regroup."
+    when:
+      wounded_gte: 3
+  - command: hold
+    priority: 80
+    rationale: "No urgent crisis detected; keep units in a stable defensive posture."
+
+support:
+  - command: garrison_towers
+    priority: 130
+    rationale: "Use tower slots to turn ranged units into reliable area denial."
+    when:
+      threat_gte: 90
+
+secondary:
+  - command: raid
+    priority: 70
+    rationale: "Military strength is sufficient and local threat is low enough for harassment."
+    when:
+      threat_lte: 25
+      combat_units_gte: 5
+  - command: regroup
+    priority: 65
+    rationale: "Preserve cohesion until the next build and training cycle completes."

@@ -1,0 +1,51 @@
+archer:
+  default: 62
+  rules:
+    - when:
+        archer_count_lt: 2
+      score: 95
+
+lancer:
+  formula:
+    kind: base_plus_div_capped_metric
+    base: 98
+    metric: threat
+    divisor: 6
+    cap: 30
+
+warrior:
+  formula:
+    kind: base_plus_div_capped_metric
+    base: 90
+    metric: threat
+    divisor: 5
+    cap: 32
+
+monk:
+  default: 36
+  rules:
+    - when:
+        wounded_gte: 2
+      score: 92
+
+barrel:
+  formula:
+    kind: base_plus_div_capped_metric
+    base: 88
+    metric: threat
+    divisor: 6
+    cap: 24
+
+tnt:
+  default: 70
+  rules:
+    - when:
+        buildings_under_attack_eq: 0
+      score: 96
+
+torch:
+  default: 64
+  rules:
+    - when:
+        threat_gt: 0
+      score: 104

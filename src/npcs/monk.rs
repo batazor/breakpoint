@@ -69,10 +69,7 @@ pub fn animation_fps(state: NpcAnimationState) -> f32 {
         NpcAnimationState::Idle => IDLE_FPS,
         NpcAnimationState::Run => RUN_FPS,
         NpcAnimationState::Heal => HEAL_FPS,
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Work => IDLE_FPS,
+        _ => IDLE_FPS,
     }
 }
 
@@ -81,10 +78,7 @@ pub fn animation_frames(state: NpcAnimationState) -> usize {
         NpcAnimationState::Idle => IDLE_FRAMES,
         NpcAnimationState::Run => RUN_FRAMES,
         NpcAnimationState::Heal => HEAL_FRAMES,
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Work => IDLE_FRAMES,
+        _ => IDLE_FRAMES,
     }
 }
 
@@ -98,10 +92,7 @@ pub fn apply_animation_frame(
         NpcAnimationState::Idle => (&assets.monk.idle_image, &assets.monk.idle_layout),
         NpcAnimationState::Run => (&assets.monk.run_image, &assets.monk.run_layout),
         NpcAnimationState::Heal => (&assets.monk.heal_image, &assets.monk.heal_layout),
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Work => (&assets.monk.idle_image, &assets.monk.idle_layout),
+        _ => (&assets.monk.idle_image, &assets.monk.idle_layout),
     };
     sprite.image = image.clone();
     sprite.texture_atlas = Some(TextureAtlas {

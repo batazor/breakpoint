@@ -77,7 +77,7 @@ pub fn animation_fps(state: NpcAnimationState) -> f32 {
         NpcAnimationState::Run => RUN_FPS,
         NpcAnimationState::Attack => ATTACK_FPS,
         NpcAnimationState::Defend => DEFEND_FPS,
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => IDLE_FPS,
+        _ => IDLE_FPS,
     }
 }
 
@@ -87,9 +87,7 @@ pub fn animation_frames(state: NpcAnimationState) -> usize {
         NpcAnimationState::Run => RUN_FRAMES,
         NpcAnimationState::Attack => ATTACK_FRAMES,
         NpcAnimationState::Defend => DEFEND_FRAMES,
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => {
-            IDLE_FRAMES
-        }
+        _ => IDLE_FRAMES,
     }
 }
 
@@ -105,23 +103,26 @@ pub fn apply_animation_frame(
         NpcAnimationState::Idle => (&assets.lancer.idle_image, &assets.lancer.idle_layout),
         NpcAnimationState::Run => (&assets.lancer.run_image, &assets.lancer.run_layout),
         NpcAnimationState::Attack => match facing {
-            NpcFacingDirection::Down => {
-                (&assets.lancer.down_attack_image, &assets.lancer.down_attack_layout)
-            }
+            NpcFacingDirection::Down => (
+                &assets.lancer.down_attack_image,
+                &assets.lancer.down_attack_layout,
+            ),
             NpcFacingDirection::DownRight => (
                 &assets.lancer.downright_attack_image,
                 &assets.lancer.downright_attack_layout,
             ),
-            NpcFacingDirection::Right => {
-                (&assets.lancer.right_attack_image, &assets.lancer.right_attack_layout)
-            }
+            NpcFacingDirection::Right => (
+                &assets.lancer.right_attack_image,
+                &assets.lancer.right_attack_layout,
+            ),
             NpcFacingDirection::UpRight => (
                 &assets.lancer.upright_attack_image,
                 &assets.lancer.upright_attack_layout,
             ),
-            NpcFacingDirection::Up => {
-                (&assets.lancer.up_attack_image, &assets.lancer.up_attack_layout)
-            }
+            NpcFacingDirection::Up => (
+                &assets.lancer.up_attack_image,
+                &assets.lancer.up_attack_layout,
+            ),
         },
         NpcAnimationState::Defend => match facing {
             NpcFacingDirection::Down => (
@@ -140,11 +141,12 @@ pub fn apply_animation_frame(
                 &assets.lancer.upright_defence_image,
                 &assets.lancer.upright_defence_layout,
             ),
-            NpcFacingDirection::Up => (&assets.lancer.up_defence_image, &assets.lancer.up_defence_layout),
+            NpcFacingDirection::Up => (
+                &assets.lancer.up_defence_image,
+                &assets.lancer.up_defence_layout,
+            ),
         },
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => {
-            (&assets.lancer.idle_image, &assets.lancer.idle_layout)
-        }
+        _ => (&assets.lancer.idle_image, &assets.lancer.idle_layout),
     };
     sprite.image = image.clone();
     sprite.texture_atlas = Some(TextureAtlas {
@@ -166,6 +168,7 @@ pub fn apply_animation_frame(
                         | NpcFacingDirection::UpRight
                 )
         }
+        _ => flip_x,
     };
 }
 

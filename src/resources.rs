@@ -1,72 +1,37 @@
-//! Склады игроков: четыре типа ресурсов на сущности с `Player` и стабильным `PlayerId`.
+//! Экономика запасов и торговля между фракциями.
 
 use bevy::prelude::*;
-use std::collections::HashMap;
+use game_types::{GameBalance, RelationClass, Relations, TamedBy};
 
 use crate::buildings::{
-    Building, BuildingKind, BuildingLevel, castle_storage_capacity, highest_castle_level_for_owner,
+    Building, BuildingLevel, castle_storage_capacity, highest_castle_level_for_owner,
 };
-use crate::npcs::{Npc, NpcRole};
+use crate::{animals::Animal, npcs::Npc};
+pub use crate::factions::{
+    Faction, FactionDiplomacy, FactionDiplomacyStatus, FactionKind, FactionPower, Player, PlayerId,
+    effective_ai_relation_score_between, effective_ai_status_between,
+    faction_raid_aggression_between, generated_faction_relation_score, refresh_faction_power,
+};
+pub use crate::match_setup::{MatchSetup, setup_faction_starts, setup_players};
 
-/// Сколько игроков создаётся при старте сессии (заглушка до лобби/сети).
-pub const INITIAL_PLAYER_COUNT: u32 = 4;
-
-/// Стабильный числовой id игрока (не путать с `Entity`).
-#[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct PlayerId(pub u32);
-
-/// Маркер сущности-игрока (юниты/здания без этого компонента).
-#[derive(Component, Debug)]
-pub struct Player;
-
-#[derive(Component, Clone, Debug)]
-pub struct Faction {
-    pub name: String,
-}
-
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct FactionPower {
-    pub current: u32,
-}
-
-#[derive(Component, Clone, Debug, Default)]
-pub struct FactionDiplomacy {
-    pub scores: HashMap<PlayerId, i16>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FactionDiplomacyStatus {
-    Ally,
-    Neutral,
-    Enemy,
-}
-
-impl FactionDiplomacyStatus {
-    pub const fn from_score(score: i16) -> Self {
-        match score {
-            i16::MIN..=-40 => Self::Enemy,
-            40..=i16::MAX => Self::Ally,
-            _ => Self::Neutral,
+pub(crate) fn queue_despawn_if_exists(commands: &mut Commands, entity: Entity) {
+    commands.queue(move |world: &mut World| {
+        if world.entities().contains(entity) {
+            let _ = world.despawn(entity);
         }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Ally => "Ally",
-            Self::Neutral => "Neutral",
-            Self::Enemy => "Enemy",
-        }
-    }
-}
-
-impl FactionDiplomacy {
-    pub fn score_to(&self, other: PlayerId) -> i16 {
-        self.scores.get(&other).copied().unwrap_or(0)
-    }
+    });
 }
 
 /// Запасы: еда, древесина («дерево»), камень, золото.
-#[derive(Component, Clone, Debug, Default)]
+#[derive(
+    Component,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct Stockpile {
     pub food: u32,
     pub wood: u32,
@@ -83,115 +48,6 @@ impl Stockpile {
     }
 }
 
-pub fn setup_players(mut commands: Commands) {
-    for id in 0..INITIAL_PLAYER_COUNT {
-        let player_id = PlayerId(id);
-        commands.spawn((
-            Player,
-            player_id,
-            Faction {
-                name: generated_faction_name(id),
-            },
-            FactionPower::default(),
-            FactionDiplomacy {
-                scores: generated_faction_diplomacy(player_id),
-            },
-            Stockpile::default(),
-        ));
-    }
-}
-
-fn generated_faction_name(id: u32) -> String {
-    const PREFIXES: &[&str] = &[
-        "Iron", "Amber", "North", "Oak", "Silver", "Ash", "Red", "Stone",
-    ];
-    const SUFFIXES: &[&str] = &[
-        "Keep", "Banner", "March", "Hearth", "Crown", "Vale", "Watch", "Hall",
-    ];
-    let prefix = PREFIXES[id as usize % PREFIXES.len()];
-    let suffix = SUFFIXES[(id as usize * 3 + 1) % SUFFIXES.len()];
-    format!("{prefix} {suffix}")
-}
-
-fn generated_faction_diplomacy(self_id: PlayerId) -> HashMap<PlayerId, i16> {
-    let mut scores = HashMap::new();
-    for other in 0..INITIAL_PLAYER_COUNT {
-        let other_id = PlayerId(other);
-        if other_id == self_id {
-            continue;
-        }
-        scores.insert(
-            other_id,
-            generated_faction_relation_score(self_id, other_id),
-        );
-    }
-    scores
-}
-
-fn generated_faction_relation_score(a: PlayerId, b: PlayerId) -> i16 {
-    let low = a.0.min(b.0);
-    let high = a.0.max(b.0);
-    match ((low * 31 + high * 17) % 3) as i16 {
-        0 => 55,
-        1 => 0,
-        _ => -60,
-    }
-}
-
-fn npc_power_value(role: NpcRole) -> u32 {
-    match role {
-        NpcRole::Settler => 45,
-        NpcRole::Archer => 68,
-        NpcRole::Lancer => 74,
-        NpcRole::Monk => 63,
-        NpcRole::Pawn => 57,
-        NpcRole::Warrior => 82,
-        NpcRole::Miner => 58,
-        NpcRole::Soldier => 64,
-        NpcRole::Noble => 56,
-        NpcRole::Builder => 55,
-        NpcRole::Farmer => 48,
-        NpcRole::AnimalKeeper => 50,
-    }
-}
-
-fn building_power_value(kind: BuildingKind, level: u8) -> u32 {
-    match kind {
-        BuildingKind::House => 90,
-        BuildingKind::Archery => 130 + level as u32 * 22,
-        BuildingKind::Barracks => 150 + level as u32 * 26,
-        BuildingKind::Castle => 240 + level as u32 * 70,
-        BuildingKind::Monastery => 215,
-        BuildingKind::Tower => 185 + level as u32 * 34,
-    }
-}
-
-pub fn refresh_faction_power(
-    npcs: Query<(&PlayerId, &NpcRole), With<Npc>>,
-    buildings: Query<(&PlayerId, &Building, &BuildingLevel), With<Building>>,
-    mut players: Query<(&PlayerId, &mut FactionPower), With<Player>>,
-) {
-    let building_snapshot = buildings
-        .iter()
-        .map(|(owner, building, level)| (*owner, building.kind, level.0))
-        .collect::<Vec<_>>();
-
-    for (owner, mut power) in &mut players {
-        let npc_power: u32 = npcs
-            .iter()
-            .filter(|(npc_owner, _)| **npc_owner == *owner)
-            .map(|(_, role)| npc_power_value(*role))
-            .sum();
-        let building_power: u32 = building_snapshot
-            .iter()
-            .filter(|(building_owner, _, _)| *building_owner == *owner)
-            .map(|(_, kind, level)| building_power_value(*kind, *level))
-            .sum();
-
-        power.current = npc_power + building_power;
-    }
-}
-
 pub fn clamp_stockpiles_to_castle_capacity(
     castles: Query<(&PlayerId, &Building, &BuildingLevel), With<Building>>,
     mut players: Query<(&PlayerId, &mut Stockpile), With<Player>>,
@@ -203,80 +59,6 @@ pub fn clamp_stockpiles_to_castle_capacity(
         }
         stockpile.clamp_each_to(castle_storage_capacity(castle_level));
     }
-}
-
-pub fn faction_relation_score_between(
-    a: PlayerId,
-    b: PlayerId,
-    diplomacy_q: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-) -> i16 {
-    if a == b {
-        return 100;
-    }
-    diplomacy_q
-        .iter()
-        .find(|(id, _)| **id == a)
-        .map(|(_, diplomacy)| diplomacy.score_to(b))
-        .unwrap_or(0)
-}
-
-pub fn faction_power_of(
-    owner: PlayerId,
-    power_q: &Query<(&PlayerId, &FactionPower), With<Player>>,
-) -> u32 {
-    power_q
-        .iter()
-        .find(|(id, _)| **id == owner)
-        .map(|(_, power)| power.current)
-        .unwrap_or(0)
-}
-
-pub fn effective_ai_relation_score_between(
-    a: PlayerId,
-    b: PlayerId,
-    diplomacy_q: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-    power_q: &Query<(&PlayerId, &FactionPower), With<Player>>,
-) -> i16 {
-    let base = faction_relation_score_between(a, b, diplomacy_q);
-    if a == b {
-        return base;
-    }
-
-    let self_power = faction_power_of(a, power_q) as i32;
-    let other_power = faction_power_of(b, power_q) as i32;
-    let power_bias = ((self_power - other_power) / 25).clamp(-30, 30) as i16;
-    (base - power_bias).clamp(-100, 100)
-}
-
-pub fn effective_ai_status_between(
-    a: PlayerId,
-    b: PlayerId,
-    diplomacy_q: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-    power_q: &Query<(&PlayerId, &FactionPower), With<Player>>,
-) -> FactionDiplomacyStatus {
-    FactionDiplomacyStatus::from_score(effective_ai_relation_score_between(
-        a,
-        b,
-        diplomacy_q,
-        power_q,
-    ))
-}
-
-pub fn faction_raid_aggression_between(
-    a: PlayerId,
-    b: PlayerId,
-    diplomacy_q: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
-    power_q: &Query<(&PlayerId, &FactionPower), With<Player>>,
-) -> f32 {
-    let effective = effective_ai_relation_score_between(a, b, diplomacy_q, power_q) as f32;
-    let self_power = faction_power_of(a, power_q) as f32;
-    let other_power = faction_power_of(b, power_q) as f32;
-    let power_factor = if other_power <= 1.0 {
-        1.25
-    } else {
-        (self_power / other_power).clamp(0.45, 1.55)
-    };
-    (((-effective).max(0.0) / 100.0) * power_factor).clamp(0.0, 1.0)
 }
 
 pub fn trade_between_factions(
@@ -329,6 +111,156 @@ pub fn trade_between_factions(
 
             let _ = (stock_a, stock_b);
         }
+    }
+}
+
+pub fn drift_relationships_toward_baselines(
+    balance: Res<GameBalance>,
+    clock: Res<crate::time_of_day::GameClock>,
+    mut last_processed_day: Local<Option<u32>>,
+    mut diplomacy_q: Query<(&PlayerId, &mut FactionDiplomacy), With<Player>>,
+    mut relations_q: Query<(Entity, &mut Relations)>,
+    target_classes: Query<&RelationClass>,
+    npc_owners: Query<&PlayerId, With<Npc>>,
+    animal_tamed_by: Query<&TamedBy, With<Animal>>,
+) {
+    let Some(previous_day) = *last_processed_day else {
+        *last_processed_day = Some(clock.day);
+        return;
+    };
+
+    if clock.day <= previous_day {
+        return;
+    }
+
+    let drift = balance.relationship_drift;
+    for _ in previous_day..clock.day {
+        drift_faction_diplomacy_once(&mut diplomacy_q, &balance, drift.faction_daily_step);
+        drift_entity_relations_once(
+            &mut relations_q,
+            &target_classes,
+            &npc_owners,
+            &animal_tamed_by,
+            &diplomacy_q,
+            drift,
+        );
+    }
+
+    *last_processed_day = Some(clock.day);
+}
+
+fn drift_faction_diplomacy_once(
+    diplomacy_q: &mut Query<(&PlayerId, &mut FactionDiplomacy), With<Player>>,
+    balance: &GameBalance,
+    daily_step: i16,
+) {
+    for (owner, mut diplomacy) in diplomacy_q.iter_mut() {
+        for (&other, score) in &mut diplomacy.scores {
+            let baseline = generated_faction_relation_score(*owner, other, balance);
+            *score = step_relation_toward(*score, baseline, daily_step);
+        }
+    }
+}
+
+fn drift_entity_relations_once(
+    relations_q: &mut Query<(Entity, &mut Relations)>,
+    target_classes: &Query<&RelationClass>,
+    npc_owners: &Query<&PlayerId, With<Npc>>,
+    animal_tamed_by: &Query<&TamedBy, With<Animal>>,
+    diplomacy_q: &Query<(&PlayerId, &mut FactionDiplomacy), With<Player>>,
+    drift: game_types::RelationshipDriftBalance,
+) {
+    for (owner_entity, mut relations) in relations_q.iter_mut() {
+        relations.npc_default =
+            step_relation_toward(relations.npc_default, 0, drift.default_daily_step);
+        relations.animal_default =
+            step_relation_toward(relations.animal_default, 0, drift.default_daily_step);
+
+        let npc_default = relations.npc_default;
+        let animal_default = relations.animal_default;
+        let source_owner = resolve_entity_owner(owner_entity, npc_owners, animal_tamed_by);
+        let mut stale_targets = Vec::new();
+
+        for (&target, score) in &mut relations.explicit {
+            let Ok(class) = target_classes.get(target) else {
+                stale_targets.push(target);
+                continue;
+            };
+            let baseline = relation_baseline_for_target(
+                *class,
+                npc_default,
+                animal_default,
+                source_owner,
+                resolve_entity_owner(target, npc_owners, animal_tamed_by),
+                diplomacy_q,
+                drift,
+            );
+            *score = step_relation_toward(*score, baseline, drift.explicit_daily_step);
+        }
+
+        for target in stale_targets {
+            relations.explicit.remove(&target);
+        }
+    }
+}
+
+fn relation_baseline_for_target(
+    class: RelationClass,
+    npc_default: i16,
+    animal_default: i16,
+    source_owner: Option<PlayerId>,
+    target_owner: Option<PlayerId>,
+    diplomacy_q: &Query<(&PlayerId, &mut FactionDiplomacy), With<Player>>,
+    drift: game_types::RelationshipDriftBalance,
+) -> i16 {
+    let class_default = match class {
+        RelationClass::Npc => npc_default,
+        RelationClass::Animal => animal_default,
+    };
+
+    let Some(source_owner) = source_owner else {
+        return class_default;
+    };
+    let Some(target_owner) = target_owner else {
+        return class_default;
+    };
+
+    if source_owner == target_owner {
+        return class_default.max(drift.same_faction_baseline);
+    }
+
+    match diplomacy_q
+        .iter()
+        .find(|(id, _)| **id == source_owner)
+        .map(|(_, diplomacy)| diplomacy.score_to(target_owner))
+        .map(FactionDiplomacyStatus::from_score)
+    {
+        Some(FactionDiplomacyStatus::Ally) => class_default.max(drift.ally_faction_baseline),
+        Some(FactionDiplomacyStatus::Enemy) => class_default.min(drift.enemy_faction_baseline),
+        _ => class_default,
+    }
+}
+
+fn resolve_entity_owner(
+    entity: Entity,
+    npc_owners: &Query<&PlayerId, With<Npc>>,
+    animal_tamed_by: &Query<&TamedBy, With<Animal>>,
+) -> Option<PlayerId> {
+    if let Ok(owner) = npc_owners.get(entity) {
+        return Some(*owner);
+    }
+
+    let tamed_by = animal_tamed_by.get(entity).ok()?;
+    npc_owners.get(tamed_by.0).ok().copied()
+}
+
+fn step_relation_toward(current: i16, target: i16, step: i16) -> i16 {
+    if current < target {
+        (current + step).min(target)
+    } else if current > target {
+        (current - step).max(target)
+    } else {
+        current
     }
 }
 

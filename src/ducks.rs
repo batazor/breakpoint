@@ -9,8 +9,9 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{
     gatherables::{FoodSource, FoodSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, cell_center_local},
+    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, cell_center_local},
     map_procgen::MapGenConfig,
+    save_game::PlayingFromSave,
 };
 
 const DUCK_FRAME_PX: u32 = 32;
@@ -29,7 +30,7 @@ const DUCK_TURN_LERP: f32 = 4.2;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Duck {
-    frame: usize,
+    pub(crate) frame: usize,
 }
 
 #[derive(Component)]
@@ -46,7 +47,7 @@ pub struct DuckAnimation {
 
 #[derive(Component)]
 pub struct DuckDrift {
-    cell: IVec2,
+    pub(crate) cell: IVec2,
     anchor: Vec2,
     start: Vec2,
     end: Vec2,
@@ -71,9 +72,11 @@ pub fn setup_ducks(
     asset_server: Res<AssetServer>,
     mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
     tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
+    from_save: Res<PlayingFromSave>,
 ) {
     commands.insert_resource(DuckAssets {
         image: asset_server.load("ducks/Rubber duck.png"),
@@ -86,23 +89,20 @@ pub fn setup_ducks(
         )),
     });
 
+    if from_save.0 {
+        return;
+    }
+
     let seed = map_gen.seed.unwrap_or(0xD3ADB33Fu64) ^ 0xD0C0_0001u64;
     let mut rng = StdRng::seed_from_u64(seed);
     let mut candidates = Vec::new();
 
-    for y in 0..tilemap.height as i32 {
-        for x in 0..tilemap.width as i32 {
-            let cell = IVec2::new(x, y);
-            if tilemap.get(cell) != Some(TileKind::Water) {
-                continue;
-            }
-
-            let score = duck_water_score(&tilemap, cell) * local_noise(seed, cell);
-            if score <= 0.0 {
-                continue;
-            }
-            candidates.push((score, cell));
+    for &cell in &world_seed_candidates.duck_cells {
+        let score = duck_water_score(&tilemap, cell) * local_noise(seed, cell);
+        if score <= 0.0 {
+            continue;
         }
+        candidates.push((score, cell));
     }
 
     candidates.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
@@ -114,7 +114,7 @@ pub fn setup_ducks(
     }
 }
 
-fn spawn_duck(
+pub(crate) fn spawn_duck(
     commands: &mut Commands,
     map_root: Entity,
     balance: &GameBalance,
@@ -184,6 +184,65 @@ fn spawn_duck(
         ))
         .id();
     commands.entity(map_root).add_child(duck);
+}
+
+pub(crate) fn spawn_saved_duck(
+    commands: &mut Commands,
+    map_root: Entity,
+    balance: &GameBalance,
+    cell: IVec2,
+    food_left: u32,
+    hp_current: u32,
+) -> Entity {
+    let mut rng = StdRng::seed_from_u64(
+        ((cell.x as u64) << 32) ^ ((cell.y as u64) << 16) ^ (food_left as u64) ^ 0xD0C0_0001,
+    );
+    let display_name = generated_display_name(
+        GeneratedNameKind::Duck,
+        ((cell.x as u64) << 32) ^ ((cell.y as u64) << 16) ^ (food_left as u64) ^ 0xD0C0_0001,
+    );
+    let anchor = cell_center_local(cell);
+    let duck = commands
+        .spawn((
+            Name::new(display_name),
+            Duck {
+                frame: rng.random_range(0..DUCK_FRAMES),
+            },
+            DuckAnimation {
+                timer: Timer::from_seconds(1.0 / DUCK_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+            },
+            DuckPeck {
+                damage: balance.duck.peck_damage,
+                range: balance.duck.peck_range,
+                cooldown: Timer::from_seconds(balance.duck.peck_cooldown, TimerMode::Repeating),
+            },
+            DuckDrift {
+                cell,
+                anchor,
+                start: anchor,
+                end: anchor,
+                target_cell: cell,
+                move_timer: Timer::from_seconds(1.0, TimerMode::Once),
+                idle_timer: Timer::from_seconds(DUCK_IDLE_MIN_SECS, TimerMode::Once),
+                phase: 0.0,
+                bob_speed: 0.8,
+                amplitude: Vec2::new(CELL_SIZE.x * 0.08, CELL_SIZE.y * 0.05),
+                heading: 0.0,
+                target_heading: 0.0,
+            },
+            FoodSource::new(FoodSourceKind::Duck, food_left),
+            DeathDrops { food: food_left },
+            Hp::new(hp_current, balance.duck.hp),
+            RelationClass::Animal,
+            Relations::neutral(),
+            Vision::new(balance.duck.vision_radius, 200.0),
+            MoveSpeed::new(balance.duck.move_speed),
+            LookDirection::new(Vec2::X),
+            Transform::from_translation(anchor.extend(1.04)),
+        ))
+        .id();
+    commands.entity(map_root).add_child(duck);
+    duck
 }
 
 pub fn sync_duck_visuals(

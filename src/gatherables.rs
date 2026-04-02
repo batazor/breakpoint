@@ -43,6 +43,7 @@ impl StoneSource {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoldSourceKind {
     GoldStone,
+    GoldMine,
 }
 
 #[derive(Component, Clone, Copy, Debug)]

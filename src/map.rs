@@ -11,6 +11,7 @@ use bevy::{
 use crate::buildings::ConstructionPlacementPreview;
 use crate::hud::HudPointerBlock;
 use crate::map_procgen::{MapGenConfig, generate_tiles_fallback, generate_tiles_procgen};
+use crate::map_tilemap_render::{TerrainTilemapAssets, spawn_tilemap_terrain};
 use crate::time_of_day::GameClock;
 
 /// Размер сетки в ячейках (ширина × высота).
@@ -19,7 +20,7 @@ pub const GRID_CELLS: UVec2 = UVec2::new(100, 100);
 pub const CELL_SIZE: Vec2 = Vec2::splat(32.0);
 
 /// Вид клетки карты.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum TileKind {
     Grass,
     Water,
@@ -28,23 +29,35 @@ pub enum TileKind {
     Shore,
 }
 
-impl TileKind {
-    fn color(self) -> Color {
-        match self {
-            TileKind::Grass => Color::srgb(0.32, 0.58, 0.32),
-            TileKind::Water => Color::srgb(0.22, 0.42, 0.68),
-            TileKind::Mountains => Color::srgb(0.40, 0.36, 0.34),
-            TileKind::Sand => Color::srgb(0.78, 0.72, 0.52),
-            TileKind::Shore => Color::srgb(0.48, 0.62, 0.48),
-        }
-    }
-}
-
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TileMap {
     pub width: u32,
     pub height: u32,
     pub tiles: Vec<TileKind>,
+}
+
+/// При загрузке сохранения сюда кладут карту до `setup_tile_map` (один кадр).
+#[derive(Resource, Default, Clone)]
+pub struct PendingTilemapOverride(pub Option<TileMap>);
+
+#[derive(Resource, Clone, Default)]
+pub struct MapDerivedData {
+    pub grass_cells: Vec<IVec2>,
+    pub water_cells: Vec<IVec2>,
+    pub mountain_cells: Vec<IVec2>,
+    pub sand_cells: Vec<IVec2>,
+    pub shore_cells: Vec<IVec2>,
+}
+
+#[derive(Resource, Clone, Default)]
+pub struct WorldSeedCandidates {
+    pub tree_cells: Vec<IVec2>,
+    pub bush_cells: Vec<IVec2>,
+    pub sheep_cells: Vec<IVec2>,
+    pub rock_cells: Vec<IVec2>,
+    pub gold_cells: Vec<IVec2>,
+    pub duck_cells: Vec<IVec2>,
+    pub water_rock_cells: Vec<IVec2>,
 }
 
 impl TileMap {
@@ -73,6 +86,57 @@ pub fn grass_cells(tilemap: &TileMap) -> Vec<IVec2> {
         }
     }
     cells
+}
+
+impl MapDerivedData {
+    pub fn from_tilemap(tilemap: &TileMap) -> Self {
+        let mut data = Self::default();
+
+        for y in 0..tilemap.height as i32 {
+            for x in 0..tilemap.width as i32 {
+                let cell = IVec2::new(x, y);
+                match tilemap.tiles[(y as u32 * tilemap.width + x as u32) as usize] {
+                    TileKind::Grass => data.grass_cells.push(cell),
+                    TileKind::Water => data.water_cells.push(cell),
+                    TileKind::Mountains => data.mountain_cells.push(cell),
+                    TileKind::Sand => data.sand_cells.push(cell),
+                    TileKind::Shore => data.shore_cells.push(cell),
+                }
+            }
+        }
+
+        data
+    }
+}
+
+impl WorldSeedCandidates {
+    pub fn from_map(tilemap: &TileMap, derived: &MapDerivedData) -> Self {
+        let tree_cells = derived
+            .grass_cells
+            .iter()
+            .copied()
+            .filter(|cell| all_tiles_within_are(tilemap, *cell, 1, |kind| kind == TileKind::Grass))
+            .collect();
+
+        let rock_cells = derived
+            .mountain_cells
+            .iter()
+            .chain(derived.sand_cells.iter())
+            .chain(derived.shore_cells.iter())
+            .chain(derived.grass_cells.iter())
+            .copied()
+            .collect();
+
+        Self {
+            tree_cells,
+            bush_cells: derived.grass_cells.clone(),
+            sheep_cells: derived.grass_cells.clone(),
+            rock_cells,
+            gold_cells: derived.mountain_cells.clone(),
+            duck_cells: derived.water_cells.clone(),
+            water_rock_cells: derived.water_cells.clone(),
+        }
+    }
 }
 
 pub fn all_tiles_within_are(
@@ -154,9 +218,6 @@ pub struct MapRoot;
 pub struct MapRootEntity(pub Entity);
 
 #[derive(Component)]
-pub struct TileSprite;
-
-#[derive(Component)]
 pub struct HoverHighlight;
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -201,11 +262,11 @@ fn build_grid_line_mesh(cells: UVec2, cell_size: Vec2) -> Mesh {
 pub fn setup_tile_map(
     mut commands: Commands,
     map_gen: Res<MapGenConfig>,
+    mut tilemap_override: ResMut<PendingTilemapOverride>,
+    terrain_assets: Res<TerrainTilemapAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    commands.insert_resource(HoveredCell::default());
-
     let root = commands
         .spawn((
             Name::new("MapRoot"),
@@ -218,29 +279,19 @@ pub fn setup_tile_map(
 
     commands.insert_resource(MapRootEntity(root));
 
-    let tiles = generate_tiles(&map_gen);
-    let w = GRID_CELLS.x as i32;
-    let h = GRID_CELLS.y as i32;
-
-    for y in 0..h {
-        for x in 0..w {
-            let kind = tiles[(y * w + x) as usize];
-            let cell = IVec2::new(x, y);
-            let tile = commands
-                .spawn((
-                    Name::new(format!("Tile {cell:?}")),
-                    Sprite {
-                        color: kind.color(),
-                        custom_size: Some(CELL_SIZE),
-                        ..default()
-                    },
-                    Transform::from_translation(cell_center_local(cell).extend(0.0)),
-                    TileSprite,
-                ))
-                .id();
-            commands.entity(root).add_child(tile);
+    let tilemap = if let Some(t) = tilemap_override.0.take() {
+        t
+    } else {
+        let tiles = generate_tiles(&map_gen);
+        TileMap {
+            width: GRID_CELLS.x,
+            height: GRID_CELLS.y,
+            tiles,
         }
-    }
+    };
+    let derived = MapDerivedData::from_tilemap(&tilemap);
+    let world_seed_candidates = WorldSeedCandidates::from_map(&tilemap, &derived);
+    spawn_tilemap_terrain(&mut commands, root, &tilemap, &terrain_assets);
 
     let grid_mesh = build_grid_line_mesh(GRID_CELLS, CELL_SIZE);
     let grid = commands
@@ -285,11 +336,9 @@ pub fn setup_tile_map(
         .id();
     commands.entity(root).add_child(day_night);
 
-    commands.insert_resource(TileMap {
-        width: GRID_CELLS.x,
-        height: GRID_CELLS.y,
-        tiles,
-    });
+    commands.insert_resource(tilemap);
+    commands.insert_resource(derived);
+    commands.insert_resource(world_seed_candidates);
 }
 
 pub fn update_hovered_cell(

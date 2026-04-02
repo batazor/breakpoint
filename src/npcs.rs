@@ -2,13 +2,17 @@
 
 #![allow(dead_code)] // Часть полей уже нужна как фундамент для следующих систем.
 
-mod archer;
 mod animation_plugin;
+mod archer;
+mod barrel;
 mod behavior_plugin;
+pub(crate) mod goblin;
 mod lancer;
-mod monk;
+pub(crate) mod monk;
 mod pawn;
 mod support_plugin;
+mod tnt;
+mod torch;
 mod warrior;
 
 use bevy::prelude::*;
@@ -19,6 +23,8 @@ use game_types::{
 use rand::Rng;
 use sheep::MoverOccupancy;
 use std::collections::HashMap;
+use strum::EnumMessage;
+use strum_macros::{EnumIter, EnumMessage};
 
 use crate::animals::{Animal, AnimalKind};
 use crate::buildings::{
@@ -26,34 +32,36 @@ use crate::buildings::{
 };
 use crate::gatherables::{GoldSource, StoneSource, WoodSource};
 use crate::inventory::{EquippedTool, Inventory, InventoryCollector, ItemKind, spawn_world_item};
-use crate::map::{CELL_SIZE, MapRootEntity, TileMap, YSort, cell_center_local, grass_cells};
+use crate::map::{CELL_SIZE, YSort, cell_center_local, world_pos_to_cell};
+use crate::npc_balance::{NPC_NEED_THRESHOLD_SCALE_MAX, NPC_NEED_THRESHOLD_SCALE_MIN};
 use crate::resources::{
-    FactionDiplomacy, FactionDiplomacyStatus, FactionPower, Player, PlayerId,
+    FactionDiplomacy, FactionDiplomacyStatus, FactionKind, FactionPower, Player, PlayerId,
     effective_ai_status_between, faction_raid_aggression_between,
 };
 use crate::time_of_day::GameClock;
 
-pub use archer::ArcherAssets;
 pub use animation_plugin::NpcAnimationPlugin;
+pub use archer::ArcherAssets;
+pub use barrel::{BarrelAssets, NpcBarrelCloseFx, NpcBarrelExploding};
 pub use behavior_plugin::NpcBehaviorPlugin;
+pub use goblin::GoblinAssets;
 pub use lancer::LancerAssets;
 pub use monk::MonkAssets;
 pub use pawn::PawnAssets;
 pub use support_plugin::NpcSupportPlugin;
+pub(crate) use support_plugin::monks_heal_allies;
+pub use tnt::TntAssets;
+pub use torch::TorchAssets;
 pub use warrior::WarriorAssets;
 
-pub const INITIAL_SETTLERS: usize = 7;
-pub const INITIAL_OTHER_FACTION_SETTLERS: usize = 3;
-pub const INITIAL_ARCHERS: usize = 1;
-pub const INITIAL_OTHER_FACTION_ARCHERS: usize = 1;
-pub const INITIAL_LANCERS: usize = 1;
-pub const INITIAL_OTHER_FACTION_LANCERS: usize = 1;
-pub const INITIAL_MONKS: usize = 1;
-pub const INITIAL_OTHER_FACTION_MONKS: usize = 1;
-pub const INITIAL_PAWNS: usize = 2;
-pub const INITIAL_OTHER_FACTION_PAWNS: usize = 1;
-pub const INITIAL_WARRIORS: usize = 1;
-pub const INITIAL_OTHER_FACTION_WARRIORS: usize = 1;
+pub fn tnt_throw_release_secs() -> f32 {
+    tnt::throw_release_secs()
+}
+
+pub fn torch_building_bonus_damage() -> u32 {
+    torch::BUILDING_BONUS_DAMAGE
+}
+
 pub const NPC_ARCHER_LOW_AMMO_THRESHOLD: u32 = 3;
 const NPC_BASE_ATTACK_DAMAGE: u32 = 3;
 const NPC_BASE_ATTACK_COOLDOWN: f32 = 1.45;
@@ -68,6 +76,7 @@ const DUCK_FEED_RELATION_DELTA: i16 = 14;
 const SHEEP_FEED_RELATION_DELTA: i16 = 16;
 const DUCK_MONK_HEAL_RELATION_DELTA: i16 = 5;
 const SHEEP_MONK_HEAL_RELATION_DELTA: i16 = 6;
+const CAT_MONK_HEAL_RELATION_DELTA: i16 = 7;
 const SHEEP_TAME_THRESHOLD: i16 = 55;
 const SLEEP_MAX: f32 = 100.0;
 const SLEEP_DECAY_PER_SEC: f32 = 0.55;
@@ -78,6 +87,10 @@ const SLEEP_RECOVERY_HOUSE_PER_SEC: f32 = 12.0;
 const SLEEP_RECOVERY_ROUGH_PER_SEC: f32 = 8.0;
 const SLEEP_HEAL_HOUSE_PER_SEC: f32 = 0.55;
 const SLEEP_HEAL_ROUGH_PER_SEC: f32 = 0.22;
+const FREE_REST_RECOVERY_HOUSE_PER_SEC: f32 = 1.8;
+const FREE_REST_RECOVERY_ROUGH_PER_SEC: f32 = 0.35;
+const FREE_REST_DECAY_PER_SEC: f32 = 0.12;
+const HUNGER_MAX: f32 = 100.0;
 const NPC_HOME_STEP_MIN_SECS: f32 = 0.18;
 const NPC_RAID_STEP_MIN_SECS: f32 = 0.16;
 const NPC_RAID_SUPPORT_RANGE_CELLS: i32 = 7;
@@ -86,61 +99,147 @@ const NPC_RAID_SUPPORT_RANGE_CELLS: i32 = 7;
 #[derive(Component, Debug)]
 pub struct Npc;
 
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct CanSwim;
+
 /// Вид NPC.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(
+    Component,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    EnumMessage,
+    EnumIter,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum NpcKind {
     /// Поселенец.
+    #[strum(message = "Pawn")]
     Settler,
     /// Первый дальнобойный NPC.
+    #[strum(message = "Archer")]
     Archer,
     /// Копейщик ближнего боя.
+    #[strum(message = "Lancer")]
     Lancer,
     /// Поддержка и лечение союзников.
+    #[strum(message = "Monk")]
     Monk,
     /// Крестьянин с инструментами и рабочими анимациями.
+    #[strum(message = "Pawn")]
     Pawn,
+    /// Базовый орочий рабочий.
+    #[strum(message = "Goblin")]
+    Goblin,
     /// Тяжёлый мечник.
+    #[strum(message = "Warrior")]
     Warrior,
+    /// Орочий штурмовик в бочке.
+    #[strum(message = "Barrel")]
+    Barrel,
+    /// Орочий метатель динамита.
+    #[strum(message = "TNT Goblin")]
+    Tnt,
+    /// Орочий поджигатель.
+    #[strum(message = "Torch Goblin")]
+    Torch,
 }
 
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+impl NpcKind {
+    pub const fn faction_kind(self) -> FactionKind {
+        match self {
+            NpcKind::Settler
+            | NpcKind::Archer
+            | NpcKind::Lancer
+            | NpcKind::Monk
+            | NpcKind::Pawn
+            | NpcKind::Warrior => FactionKind::Human,
+            NpcKind::Goblin | NpcKind::Barrel | NpcKind::Tnt | NpcKind::Torch => FactionKind::Orc,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.get_message().expect("NpcKind message must be defined")
+    }
+}
+
+#[derive(
+    Component,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    EnumMessage,
+    EnumIter,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum NpcRole {
+    #[strum(message = "Pawn")]
     Settler,
+    #[strum(message = "Archer")]
     Archer,
+    #[strum(message = "Lancer")]
     Lancer,
+    #[strum(message = "Monk")]
     Monk,
+    #[strum(message = "Pawn")]
     Pawn,
+    #[strum(message = "Goblin")]
+    Goblin,
+    #[strum(message = "Warrior")]
     Warrior,
+    #[strum(message = "Barrel")]
+    Barrel,
+    #[strum(message = "TNT Goblin")]
+    Tnt,
+    #[strum(message = "Torch Goblin")]
+    Torch,
+    #[strum(message = "Miner")]
     Miner,
+    #[strum(message = "Soldier")]
     Soldier,
+    #[strum(message = "Noble")]
     Noble,
+    #[strum(message = "Builder")]
     Builder,
+    #[strum(message = "Farmer")]
     Farmer,
+    #[strum(message = "AnimalKeeper")]
     AnimalKeeper,
 }
 
 impl NpcRole {
-    pub const fn label(self) -> &'static str {
+    pub const fn faction_kind(self) -> FactionKind {
         match self {
-            NpcRole::Settler => "Settler",
-            NpcRole::Archer => "Archer",
-            NpcRole::Lancer => "Lancer",
-            NpcRole::Monk => "Monk",
-            NpcRole::Pawn => "Pawn",
-            NpcRole::Warrior => "Warrior",
-            NpcRole::Miner => "Miner",
-            NpcRole::Soldier => "Soldier",
-            NpcRole::Noble => "Noble",
-            NpcRole::Builder => "Builder",
-            NpcRole::Farmer => "Farmer",
-            NpcRole::AnimalKeeper => "AnimalKeeper",
+            NpcRole::Settler
+            | NpcRole::Archer
+            | NpcRole::Lancer
+            | NpcRole::Monk
+            | NpcRole::Pawn
+            | NpcRole::Warrior
+            | NpcRole::Miner
+            | NpcRole::Soldier
+            | NpcRole::Noble
+            | NpcRole::Builder
+            | NpcRole::Farmer
+            | NpcRole::AnimalKeeper => FactionKind::Human,
+            NpcRole::Goblin | NpcRole::Barrel | NpcRole::Tnt | NpcRole::Torch => FactionKind::Orc,
         }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.get_message().expect("NpcRole message must be defined")
     }
 
     pub const fn short_description(self) -> &'static str {
         match self {
             NpcRole::Settler => {
-                "Универсальный житель без специализации. Подходит для базовых работ и быстро переучивается под новую задачу."
+                "Крестьянин-работяга. Добывает ресурсы, носит базовые инструменты и помогает стройке."
             }
             NpcRole::Archer => {
                 "Дальний боец. Держит дистанцию, расходует стрелы и лучше остальных использует высокий shooting."
@@ -154,8 +253,20 @@ impl NpcRole {
             NpcRole::Pawn => {
                 "Крестьянин-работяга. Добывает ресурсы, носит базовые инструменты и помогает стройке."
             }
+            NpcRole::Goblin => {
+                "Базовый гоблин-работяга орков. Строит, копает, рыбачит у берега, плавает и гоняется за утками."
+            }
             NpcRole::Warrior => {
                 "Тяжёлый мечник ближнего боя. Держит фронт и использует два разных паттерна удара."
+            }
+            NpcRole::Barrel => {
+                "Орочий штурмовик в бочке. Скрывает себя в закрытой бочке, раскрывается в бою и взрывается при смерти."
+            }
+            NpcRole::Tnt => {
+                "Орочий дальнобойный подрывник. Носит связки динамита и бросает их по дуге в толпу и по зданиям."
+            }
+            NpcRole::Torch => {
+                "Орочий поджигатель ближнего боя. Особенно опасен для зданий и быстро превращает их в горящие цели."
             }
             NpcRole::Miner => {
                 "Специалист по добыче в горах. Лучше остальных работает с киркой и быстрее приносит камень и золото."
@@ -185,7 +296,11 @@ impl NpcRole {
             NpcRole::Lancer => None,
             NpcRole::Monk => None,
             NpcRole::Pawn => None,
+            NpcRole::Goblin => None,
             NpcRole::Warrior => Some(ItemKind::Sword),
+            NpcRole::Barrel => None,
+            NpcRole::Tnt => None,
+            NpcRole::Torch => None,
             NpcRole::Miner => Some(ItemKind::Pickaxe),
             NpcRole::Soldier => Some(ItemKind::Axe),
             NpcRole::Noble => Some(ItemKind::Sword),
@@ -197,18 +312,52 @@ impl NpcRole {
 
     pub const fn color(self) -> Color {
         match self {
-            NpcRole::Settler => Color::srgb(0.62, 0.44, 0.32),
+            NpcRole::Settler => Color::WHITE,
             NpcRole::Archer => Color::WHITE,
             NpcRole::Lancer => Color::WHITE,
             NpcRole::Monk => Color::WHITE,
             NpcRole::Pawn => Color::WHITE,
+            NpcRole::Goblin => Color::WHITE,
             NpcRole::Warrior => Color::WHITE,
+            NpcRole::Barrel => Color::WHITE,
+            NpcRole::Tnt => Color::WHITE,
+            NpcRole::Torch => Color::WHITE,
             NpcRole::Miner => Color::srgb(0.42, 0.50, 0.58),
             NpcRole::Soldier => Color::srgb(0.56, 0.30, 0.28),
             NpcRole::Noble => Color::srgb(0.68, 0.60, 0.34),
             NpcRole::Builder => Color::srgb(0.70, 0.46, 0.24),
             NpcRole::Farmer => Color::srgb(0.46, 0.62, 0.26),
             NpcRole::AnimalKeeper => Color::srgb(0.36, 0.56, 0.44),
+        }
+    }
+
+    pub const fn traits(self) -> NpcTraits {
+        match self {
+            NpcRole::Monk => NpcTraits {
+                social_need: 1.2,
+                stress_resistance: 1.1,
+                appetite: 0.95,
+            },
+            NpcRole::Noble => NpcTraits {
+                social_need: 1.25,
+                stress_resistance: 0.9,
+                appetite: 1.0,
+            },
+            NpcRole::Farmer | NpcRole::AnimalKeeper => NpcTraits {
+                social_need: 1.0,
+                stress_resistance: 1.05,
+                appetite: 1.0,
+            },
+            NpcRole::Goblin | NpcRole::Barrel | NpcRole::Tnt | NpcRole::Torch => NpcTraits {
+                social_need: 0.8,
+                stress_resistance: 1.1,
+                appetite: 1.1,
+            },
+            _ => NpcTraits {
+                social_need: 1.0,
+                stress_resistance: 1.0,
+                appetite: 1.0,
+            },
         }
     }
 }
@@ -246,18 +395,282 @@ impl Default for Sleep {
     }
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Hunger {
+    pub food: f32,
+    pub damage_bank: f32,
+}
+
+impl Hunger {
+    pub const MAX: f32 = HUNGER_MAX;
+
+    pub fn ratio(self) -> f32 {
+        (self.food / Self::MAX).clamp(0.0, 1.0)
+    }
+}
+
+impl Default for Hunger {
+    fn default() -> Self {
+        Self {
+            food: HUNGER_MAX,
+            damage_bank: 0.0,
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug, Default)]
+pub struct NpcMemoryLog {
+    pub entries: Vec<NpcMemoryEntry>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NpcMemoryEntry {
+    pub kind: NpcMemoryKind,
+    pub subject: Option<Entity>,
+    pub age_hours: f32,
+    pub duration_hours: f32,
+    pub intensity: f32,
+    pub source: NpcMemorySource,
+}
+
+impl NpcMemoryEntry {
+    pub fn is_active(&self) -> bool {
+        self.age_hours < self.duration_hours
+    }
+
+    pub fn mood_effect(&self) -> f32 {
+        self.kind.base_mood_delta()
+            * self.intensity
+            * (1.0 - self.age_hours / self.duration_hours).max(0.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumMessage)]
+pub enum NpcMemoryKind {
+    #[strum(message = "Slept well")]
+    SleptWell,
+    #[strum(message = "Poor sleep")]
+    SleptPoorly,
+    #[strum(message = "Hungry recently")]
+    WasHungry,
+    #[strum(message = "Ate food")]
+    AteFood,
+    #[strum(message = "Pleasant talk")]
+    TalkedToNpc,
+    #[strum(message = "Petted cat")]
+    PettedCat,
+    #[strum(message = "Was attacked")]
+    WasAttacked,
+    #[strum(message = "Panicked near death")]
+    NearDeathPanic,
+}
+
+impl NpcMemoryKind {
+    pub fn label(self) -> &'static str {
+        self.get_message().expect("NpcMemoryKind message must be defined")
+    }
+
+    pub const fn base_mood_delta(self) -> f32 {
+        match self {
+            Self::SleptWell => 4.0,
+            Self::SleptPoorly => -6.0,
+            Self::WasHungry => -5.0,
+            Self::AteFood => 2.0,
+            Self::TalkedToNpc => 3.0,
+            Self::PettedCat => 6.0,
+            Self::WasAttacked => -8.0,
+            Self::NearDeathPanic => -12.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumMessage)]
+pub enum NpcMemorySource {
+    #[strum(message = "Need")]
+    Need,
+    #[strum(message = "Social")]
+    Social,
+    #[strum(message = "Combat")]
+    Combat,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcMood {
+    pub current: f32,
+    pub target: f32,
+}
+
+impl Default for NpcMood {
+    fn default() -> Self {
+        Self {
+            current: 0.0,
+            target: 0.0,
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcTraits {
+    pub social_need: f32,
+    pub stress_resistance: f32,
+    pub appetite: f32,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcNeedTuning {
+    pub threshold_scale: f32,
+}
+
+impl NpcNeedTuning {
+    pub fn random(rng: &mut impl Rng) -> Self {
+        Self {
+            threshold_scale: rng
+                .random_range(NPC_NEED_THRESHOLD_SCALE_MIN..=NPC_NEED_THRESHOLD_SCALE_MAX),
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug, Default)]
+pub struct NpcSocialMemory {
+    pub by_entity: HashMap<Entity, Vec<NpcSocialMemoryEntry>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NpcSocialMemoryEntry {
+    pub kind: NpcSocialMemoryKind,
+    pub age_hours: f32,
+    pub impact: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumMessage)]
+pub enum NpcSocialMemoryKind {
+    #[strum(message = "Pleasant talk")]
+    PleasantTalk,
+    #[strum(message = "Was attacked")]
+    WasAttacked,
+}
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct NpcMemoryState {
+    pub was_hungry: bool,
+    pub was_sleep_deprived: bool,
+    pub was_sleeping: bool,
+    pub was_near_death: bool,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcSocialState {
+    pub talk_progress_secs: f32,
+    pub talk_cooldown_secs: f32,
+    pub talk_partner: Option<Entity>,
+}
+
+impl Default for NpcSocialState {
+    fn default() -> Self {
+        Self {
+            talk_progress_secs: 0.0,
+            talk_cooldown_secs: 0.0,
+            talk_partner: None,
+        }
+    }
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct NpcMemoryEvent {
+    pub target: Entity,
+    pub kind: NpcMemoryKind,
+    pub subject: Option<Entity>,
+    pub intensity: f32,
+    pub duration_hours: f32,
+    pub source: NpcMemorySource,
+}
+
 #[derive(Component, Clone, Debug)]
 pub struct WorkSchedule {
     pub sleep_hours: [bool; 24],
+    pub free_hours: [bool; 24],
+}
+
+impl WorkSchedule {
+    pub fn activity_at(&self, hour: usize) -> ScheduleActivity {
+        if self.sleep_hours[hour] {
+            ScheduleActivity::Sleep
+        } else if self.free_hours[hour] {
+            ScheduleActivity::Free
+        } else {
+            ScheduleActivity::Work
+        }
+    }
+
+    pub fn set_activity(&mut self, hour: usize, activity: ScheduleActivity) {
+        match activity {
+            ScheduleActivity::Sleep => {
+                self.sleep_hours[hour] = true;
+                self.free_hours[hour] = false;
+            }
+            ScheduleActivity::Work => {
+                self.sleep_hours[hour] = false;
+                self.free_hours[hour] = false;
+            }
+            ScheduleActivity::Free => {
+                self.sleep_hours[hour] = false;
+                self.free_hours[hour] = true;
+            }
+        }
+    }
+
+    pub fn cycle_hour(&mut self, hour: usize) {
+        let next = match self.activity_at(hour) {
+            ScheduleActivity::Work => ScheduleActivity::Sleep,
+            ScheduleActivity::Sleep => ScheduleActivity::Free,
+            ScheduleActivity::Free => ScheduleActivity::Work,
+        };
+        self.set_activity(hour, next);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumMessage)]
+pub enum ScheduleActivity {
+    #[strum(message = "Sleep")]
+    Sleep,
+    #[strum(message = "Work")]
+    Work,
+    #[strum(message = "Free")]
+    Free,
+}
+
+impl NpcMemorySource {
+    pub fn label(self) -> &'static str {
+        self.get_message()
+            .expect("NpcMemorySource message must be defined")
+    }
+}
+
+impl NpcSocialMemoryKind {
+    pub fn label(self) -> &'static str {
+        self.get_message()
+            .expect("NpcSocialMemoryKind message must be defined")
+    }
+}
+
+impl ScheduleActivity {
+    pub fn label(self) -> &'static str {
+        self.get_message()
+            .expect("ScheduleActivity message must be defined")
+    }
 }
 
 impl Default for WorkSchedule {
     fn default() -> Self {
         let mut sleep_hours = [false; 24];
+        let free_hours = [false; 24];
         for hour in 0..8 {
             sleep_hours[hour] = true;
         }
-        Self { sleep_hours }
+        Self {
+            sleep_hours,
+            free_hours,
+        }
     }
 }
 
@@ -265,7 +678,6 @@ impl Default for WorkSchedule {
 pub struct NpcMotion {
     pub start: Vec2,
     pub end: Vec2,
-    pub target_cell: IVec2,
     pub timer: Timer,
     pub goal: NpcMotionGoal,
 }
@@ -273,8 +685,12 @@ pub struct NpcMotion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NpcMotionGoal {
     SleepHome,
+    FreeTime,
+    AcquireFood,
+    Farm,
     Raid,
     Tactical,
+    ManualOrder,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -342,6 +758,14 @@ impl NpcSkills {
                 construction: 5,
                 mining: 5,
             },
+            NpcRole::Goblin => Self {
+                melee: 4,
+                social: 1,
+                intellect: 2,
+                shooting: 1,
+                construction: 6,
+                mining: 6,
+            },
             NpcRole::Warrior => Self {
                 melee: 10,
                 social: 2,
@@ -349,6 +773,30 @@ impl NpcSkills {
                 shooting: 1,
                 construction: 1,
                 mining: 1,
+            },
+            NpcRole::Barrel => Self {
+                melee: 8,
+                social: 1,
+                intellect: 1,
+                shooting: 0,
+                construction: 0,
+                mining: 0,
+            },
+            NpcRole::Tnt => Self {
+                melee: 2,
+                social: 1,
+                intellect: 2,
+                shooting: 8,
+                construction: 0,
+                mining: 0,
+            },
+            NpcRole::Torch => Self {
+                melee: 7,
+                social: 1,
+                intellect: 1,
+                shooting: 1,
+                construction: 0,
+                mining: 0,
             },
             NpcRole::Miner => Self {
                 melee: 3,
@@ -506,12 +954,21 @@ pub struct NpcAnimalCare {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NpcAnimationState {
     Idle,
+    Walk,
     Run,
+    Roll,
+    Swim,
     Shoot,
     Attack,
     Defend,
     Heal,
     Work,
+    Carry,
+    FishWait,
+    Hurt,
+    Sleep,
+    Death,
+    Jump,
 }
 
 #[derive(Component, Clone, Debug)]
@@ -554,11 +1011,43 @@ impl NpcAnimation {
         }
     }
 
+    pub fn new_goblin() -> Self {
+        Self {
+            state: NpcAnimationState::Idle,
+            frame: 0,
+            timer: Timer::from_seconds(1.0 / goblin::idle_fps(), TimerMode::Repeating),
+        }
+    }
+
     pub fn new_warrior() -> Self {
         Self {
             state: NpcAnimationState::Idle,
             frame: 0,
             timer: Timer::from_seconds(1.0 / warrior::idle_fps(), TimerMode::Repeating),
+        }
+    }
+
+    pub fn new_barrel() -> Self {
+        Self {
+            state: NpcAnimationState::Idle,
+            frame: 0,
+            timer: Timer::from_seconds(1.0 / barrel::idle_fps(), TimerMode::Repeating),
+        }
+    }
+
+    pub fn new_tnt() -> Self {
+        Self {
+            state: NpcAnimationState::Idle,
+            frame: 0,
+            timer: Timer::from_seconds(1.0 / tnt::idle_fps(), TimerMode::Repeating),
+        }
+    }
+
+    pub fn new_torch() -> Self {
+        Self {
+            state: NpcAnimationState::Idle,
+            frame: 0,
+            timer: Timer::from_seconds(1.0 / torch::idle_fps(), TimerMode::Repeating),
         }
     }
 }
@@ -574,6 +1063,23 @@ impl NpcShootFx {
             timer: Timer::from_seconds(archer::shoot_duration_secs(), TimerMode::Once),
         }
     }
+
+    pub fn new_tnt() -> Self {
+        Self {
+            timer: Timer::from_seconds(tnt::shoot_duration_secs(), TimerMode::Once),
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug)]
+pub struct NpcPendingThrow {
+    pub target: Entity,
+    pub owner: PlayerId,
+    pub damage: u32,
+    pub end: Vec3,
+    pub fallback_end: Vec3,
+    pub release_after_secs: f32,
+    pub released: bool,
 }
 
 #[derive(Component, Clone, Debug)]
@@ -584,16 +1090,42 @@ pub struct NpcMeleeFx {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NpcMeleeFxVariant {
+    BarrelOpen,
+    GoblinSword,
+    GoblinAxe,
+    GoblinHammer,
     Lancer,
+    Torch,
     WarriorAttack1,
     WarriorAttack2,
 }
 
 impl NpcMeleeFx {
+    pub fn new_barrel() -> Self {
+        Self {
+            variant: NpcMeleeFxVariant::BarrelOpen,
+            timer: Timer::from_seconds(barrel::melee_fx_duration_secs(), TimerMode::Once),
+        }
+    }
+
     pub fn new_lancer() -> Self {
         Self {
             variant: NpcMeleeFxVariant::Lancer,
             timer: Timer::from_seconds(lancer::attack_duration_secs(), TimerMode::Once),
+        }
+    }
+
+    pub fn new_goblin(variant: NpcMeleeFxVariant) -> Self {
+        Self {
+            variant,
+            timer: Timer::from_seconds(goblin::melee_fx_duration_secs(variant), TimerMode::Once),
+        }
+    }
+
+    pub fn new_torch() -> Self {
+        Self {
+            variant: NpcMeleeFxVariant::Torch,
+            timer: Timer::from_seconds(torch::attack_duration_secs(), TimerMode::Once),
         }
     }
 
@@ -638,19 +1170,89 @@ impl NpcHealFx {
 }
 
 #[derive(Component, Clone, Debug)]
-pub struct MonkHealEffectFx {
-    pub timer: Timer,
-}
-
-#[derive(Component, Clone, Debug)]
 pub struct NpcWorkFx {
     pub timer: Timer,
+    pub variant: NpcWorkFxVariant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NpcWorkFxVariant {
+    Pawn,
+    GoblinFishCast,
+    GoblinDig,
+    GoblinWater,
+    GoblinMine,
+    GoblinHammer,
 }
 
 impl NpcWorkFx {
     pub fn new_pawn() -> Self {
         Self {
             timer: Timer::from_seconds(pawn::work_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::Pawn,
+        }
+    }
+
+    pub fn new_goblin_fish_cast() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::casting_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::GoblinFishCast,
+        }
+    }
+
+    pub fn new_goblin_dig() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::dig_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::GoblinDig,
+        }
+    }
+
+    pub fn new_goblin_water() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::watering_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::GoblinWater,
+        }
+    }
+
+    pub fn new_goblin_mine() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::mining_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::GoblinMine,
+        }
+    }
+
+    pub fn new_goblin_hammer() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::hammer_duration_secs(), TimerMode::Once),
+            variant: NpcWorkFxVariant::GoblinHammer,
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug)]
+pub struct NpcHurtFx {
+    pub timer: Timer,
+}
+
+impl NpcHurtFx {
+    pub fn new_goblin() -> Self {
+        Self {
+            timer: Timer::from_seconds(goblin::hurt_duration_secs(), TimerMode::Once),
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug)]
+pub struct GoblinDeathFx {
+    pub frame: usize,
+    pub timer: Timer,
+}
+
+impl GoblinDeathFx {
+    pub fn new() -> Self {
+        Self {
+            frame: 0,
+            timer: Timer::from_seconds(1.0 / goblin::death_fps(), TimerMode::Repeating),
         }
     }
 }
@@ -670,8 +1272,12 @@ pub enum NpcFacingDirection {
 #[derive(Resource, Clone)]
 pub struct NpcAssets {
     pub archer: ArcherAssets,
+    pub barrel: BarrelAssets,
+    pub goblin: GoblinAssets,
     pub monk: MonkAssets,
     pub pawn: PawnAssets,
+    pub tnt: TntAssets,
+    pub torch: TorchAssets,
     pub warrior: WarriorAssets,
     pub lancer: LancerAssets,
 }
@@ -687,16 +1293,6 @@ impl Default for NpcAnimalCare {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct InitialFactionNpcCounts {
-    settlers: usize,
-    archers: usize,
-    lancers: usize,
-    monks: usize,
-    pawns: usize,
-    warriors: usize,
-}
-
-#[derive(Clone, Copy, Debug)]
 struct NpcSpawnProfile {
     age: NpcAge,
     gender: NpcGender,
@@ -707,7 +1303,7 @@ struct NpcSpawnProfile {
 
 fn role_for_spawn_index(index: usize) -> NpcRole {
     match index % 7 {
-        0 => NpcRole::Settler,
+        0 => NpcRole::Pawn,
         1 => NpcRole::Miner,
         2 => NpcRole::Soldier,
         3 => NpcRole::Noble,
@@ -719,50 +1315,17 @@ fn role_for_spawn_index(index: usize) -> NpcRole {
 
 fn role_for_kind(kind: NpcKind, spawn_index: usize) -> NpcRole {
     match kind {
-        NpcKind::Settler => role_for_spawn_index(spawn_index),
+        NpcKind::Settler => NpcRole::Pawn,
         NpcKind::Archer => NpcRole::Archer,
         NpcKind::Lancer => NpcRole::Lancer,
         NpcKind::Monk => NpcRole::Monk,
         NpcKind::Pawn => role_for_spawn_index(spawn_index),
+        NpcKind::Goblin => NpcRole::Goblin,
         NpcKind::Warrior => NpcRole::Warrior,
+        NpcKind::Barrel => NpcRole::Barrel,
+        NpcKind::Tnt => NpcRole::Tnt,
+        NpcKind::Torch => NpcRole::Torch,
     }
-}
-
-fn initial_counts_for_owner(owner: PlayerId) -> InitialFactionNpcCounts {
-    if owner.0 == 0 {
-        InitialFactionNpcCounts {
-            settlers: INITIAL_SETTLERS,
-            archers: INITIAL_ARCHERS,
-            lancers: INITIAL_LANCERS,
-            monks: INITIAL_MONKS,
-            pawns: INITIAL_PAWNS,
-            warriors: INITIAL_WARRIORS,
-        }
-    } else {
-        InitialFactionNpcCounts {
-            settlers: INITIAL_OTHER_FACTION_SETTLERS,
-            archers: INITIAL_OTHER_FACTION_ARCHERS,
-            lancers: INITIAL_OTHER_FACTION_LANCERS,
-            monks: INITIAL_OTHER_FACTION_MONKS,
-            pawns: INITIAL_OTHER_FACTION_PAWNS,
-            warriors: INITIAL_OTHER_FACTION_WARRIORS,
-        }
-    }
-}
-
-fn next_free_grass_cell(
-    grass: &[IVec2],
-    next_cell_index: &mut usize,
-    occupancy: &mut MoverOccupancy,
-) -> Option<IVec2> {
-    while *next_cell_index < grass.len() {
-        let cell = grass[*next_cell_index];
-        *next_cell_index += 1;
-        if occupancy.try_occupy(cell) {
-            return Some(cell);
-        }
-    }
-    None
 }
 
 fn random_age_gender(rng: &mut impl Rng) -> (NpcAge, NpcGender) {
@@ -790,22 +1353,29 @@ fn starter_inventory_for_kind(kind: NpcKind, starter_tool: Option<ItemKind>) -> 
     if matches!(kind, NpcKind::Archer) {
         let _ = inventory.add_item(archer::AMMO_KIND, archer::STARTING_ARROWS);
     }
+    if matches!(kind, NpcKind::Tnt) {
+        let _ = inventory.add_item(tnt::AMMO_KIND, tnt::STARTING_DYNAMITE);
+    }
     inventory
 }
 
 fn sprite_for_npc_kind(kind: NpcKind, role_color: Color, assets: &NpcAssets) -> Sprite {
     match kind {
-        NpcKind::Settler => Sprite {
-            color: role_color,
-            custom_size: Some(CELL_SIZE * 0.55),
-            ..default()
-        },
+        NpcKind::Settler => {
+            let mut sprite = pawn::sprite(assets);
+            sprite.color = role_color;
+            sprite
+        }
         NpcKind::Archer => archer::sprite(assets),
+        NpcKind::Barrel => barrel::sprite(assets),
+        NpcKind::Goblin => goblin::sprite(assets),
+        NpcKind::Torch => torch::sprite(assets),
         NpcKind::Lancer => Sprite {
             ..lancer::sprite(assets)
         },
         NpcKind::Monk => monk::sprite(assets),
         NpcKind::Pawn => pawn::sprite(assets),
+        NpcKind::Tnt => tnt::sprite(assets),
         NpcKind::Warrior => warrior::sprite(assets),
     }
 }
@@ -823,7 +1393,26 @@ fn spawn_profile_for_kind(kind: NpcKind, rng: &mut impl Rng) -> NpcSpawnProfile 
             warrior::BASE_ATTACK_COOLDOWN,
             warrior::ATTACK_RANGE,
         ),
-        _ => (NPC_BASE_ATTACK_DAMAGE, NPC_BASE_ATTACK_COOLDOWN, NPC_ATTACK_RANGE),
+        NpcKind::Barrel => (
+            barrel::BASE_ATTACK_DAMAGE,
+            barrel::BASE_ATTACK_COOLDOWN,
+            barrel::ATTACK_RANGE,
+        ),
+        NpcKind::Tnt => (
+            NPC_BASE_ATTACK_DAMAGE,
+            NPC_BASE_ATTACK_COOLDOWN,
+            NPC_ATTACK_RANGE,
+        ),
+        NpcKind::Torch => (
+            torch::BASE_ATTACK_DAMAGE,
+            torch::BASE_ATTACK_COOLDOWN,
+            torch::ATTACK_RANGE,
+        ),
+        _ => (
+            NPC_BASE_ATTACK_DAMAGE,
+            NPC_BASE_ATTACK_COOLDOWN,
+            NPC_ATTACK_RANGE,
+        ),
     };
     NpcSpawnProfile {
         age,
@@ -834,79 +1423,6 @@ fn spawn_profile_for_kind(kind: NpcKind, rng: &mut impl Rng) -> NpcSpawnProfile 
     }
 }
 
-fn spawn_initial_group(
-    commands: &mut Commands,
-    balance: &GameBalance,
-    assets: &NpcAssets,
-    map_root: Entity,
-    occupancy: &mut MoverOccupancy,
-    grass: &[IVec2],
-    next_cell_index: &mut usize,
-    kind: NpcKind,
-    count: usize,
-    owner: PlayerId,
-    spawn_index_base: usize,
-) -> usize {
-    let mut spawned = 0usize;
-    while spawned < count {
-        let Some(cell) = next_free_grass_cell(grass, next_cell_index, occupancy) else {
-            break;
-        };
-        let _ = spawn_npc(
-            commands,
-            map_root,
-            balance,
-            assets,
-            kind,
-            cell,
-            spawn_index_base + spawned,
-            owner,
-        );
-        spawned += 1;
-    }
-    spawned
-}
-
-fn convert_pawns_into_specialists(
-    commands: &mut Commands,
-    balance: &GameBalance,
-    assets: &NpcAssets,
-    map_root: Entity,
-    occupancy: &mut MoverOccupancy,
-    grass: &[IVec2],
-    next_cell_index: &mut usize,
-    spawned_pawns: &mut Vec<(Entity, IVec2)>,
-    kind: NpcKind,
-    count: usize,
-    owner: PlayerId,
-    spawn_index_base: usize,
-) -> usize {
-    let mut spawned = 0usize;
-    while spawned < count {
-        let Some(cell) = next_free_grass_cell(grass, next_cell_index, occupancy) else {
-            break;
-        };
-        let Some((pawn_entity, pawn_cell)) = spawned_pawns.pop() else {
-            occupancy.vacate(cell);
-            break;
-        };
-        commands.entity(pawn_entity).despawn();
-        occupancy.vacate(pawn_cell);
-        let _ = spawn_npc(
-            commands,
-            map_root,
-            balance,
-            assets,
-            kind,
-            cell,
-            spawn_index_base + spawned,
-            owner,
-        );
-        spawned += 1;
-    }
-    spawned
-}
-
 pub fn setup_npc_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -914,14 +1430,18 @@ pub fn setup_npc_assets(
 ) {
     commands.insert_resource(NpcAssets {
         archer: archer::load_assets(&asset_server, &mut atlas_layouts),
+        barrel: barrel::load_assets(&asset_server, &mut atlas_layouts),
+        goblin: goblin::load_assets(&asset_server, &mut atlas_layouts),
         monk: monk::load_assets(&asset_server, &mut atlas_layouts),
         pawn: pawn::load_assets(&asset_server, &mut atlas_layouts),
+        tnt: tnt::load_assets(&asset_server, &mut atlas_layouts),
+        torch: torch::load_assets(&asset_server, &mut atlas_layouts),
         warrior: warrior::load_assets(&asset_server, &mut atlas_layouts),
         lancer: lancer::load_assets(&asset_server, &mut atlas_layouts),
     });
 }
 
-fn spawn_npc(
+pub(crate) fn spawn_npc(
     commands: &mut Commands,
     map_root: Entity,
     balance: &GameBalance,
@@ -934,8 +1454,23 @@ fn spawn_npc(
     let mut rng = rand::rng();
     let role = role_for_kind(kind, spawn_index);
     let profile = spawn_profile_for_kind(kind, &mut rng);
-    let display_name = generated_display_name(GeneratedNameKind::Human, npc_name_seed(owner, spawn_index, cell));
+    let display_name = if matches!(kind, NpcKind::Barrel) {
+        format!("Mr Barrel {}", spawn_index + 1)
+    } else if matches!(kind, NpcKind::Tnt) {
+        format!("TNT Goblin {}", spawn_index + 1)
+    } else if matches!(kind, NpcKind::Torch) {
+        format!("Torch Goblin {}", spawn_index + 1)
+    } else if matches!(kind, NpcKind::Goblin) {
+        format!("Goblin {}", spawn_index + 1)
+    } else {
+        generated_display_name(
+            GeneratedNameKind::Human,
+            npc_name_seed(owner, spawn_index, cell),
+        )
+    };
     let color = role.color();
+    let traits = role.traits();
+    let need_tuning = NpcNeedTuning::random(&mut rng);
     let starter_tool = role.starter_tool();
     let skills = NpcSkills::from_role(role);
     let inventory = starter_inventory_for_kind(kind, starter_tool);
@@ -964,6 +1499,14 @@ fn spawn_npc(
             balance.settler.vision_fov_deg,
         ),
         LookDirection::new(Vec2::new(1.0, -0.2)),
+        Hunger::default(),
+        NpcMemoryLog::default(),
+        NpcMood::default(),
+        NpcSocialMemory::default(),
+        NpcMemoryState::default(),
+        NpcSocialState::default(),
+        traits,
+        need_tuning,
         Sleep::default(),
         WorkSchedule::default(),
     ));
@@ -1010,7 +1553,18 @@ fn spawn_npc(
             || matches!(kind, NpcKind::Monk),
         )
         .insert_if(NpcAnimation::new_pawn(), || matches!(kind, NpcKind::Pawn))
-        .insert_if(NpcAnimation::new_warrior(), || matches!(kind, NpcKind::Warrior))
+        .insert_if(NpcAnimation::new_goblin(), || {
+            matches!(kind, NpcKind::Goblin)
+        })
+        .insert_if(CanSwim, || matches!(kind, NpcKind::Goblin))
+        .insert_if(NpcAnimation::new_warrior(), || {
+            matches!(kind, NpcKind::Warrior)
+        })
+        .insert_if(NpcAnimation::new_barrel(), || {
+            matches!(kind, NpcKind::Barrel)
+        })
+        .insert_if(NpcAnimation::new_tnt(), || matches!(kind, NpcKind::Tnt))
+        .insert_if(NpcAnimation::new_torch(), || matches!(kind, NpcKind::Torch))
         .insert_if(
             (
                 NpcRangedAttack::new(
@@ -1025,123 +1579,23 @@ fn spawn_npc(
             ),
             || matches!(kind, NpcKind::Archer),
         )
-        .insert_if(NpcAnimation::new_lancer(), || matches!(kind, NpcKind::Lancer))
+        .insert_if(
+            NpcRangedAttack::new(
+                tnt::BASE_ATTACK_DAMAGE,
+                tnt::BASE_ATTACK_COOLDOWN,
+                tnt::ATTACK_RANGE,
+                tnt::AMMO_KIND,
+                1,
+                crate::combat::ArrowProjectileKind::Dynamite,
+            ),
+            || matches!(kind, NpcKind::Tnt),
+        )
+        .insert_if(NpcAnimation::new_lancer(), || {
+            matches!(kind, NpcKind::Lancer)
+        })
         .id();
     commands.entity(map_root).add_child(e);
     e
-}
-
-pub fn setup_npcs(
-    mut commands: Commands,
-    balance: Res<GameBalance>,
-    assets: Res<NpcAssets>,
-    tilemap: Res<TileMap>,
-    map_root: Res<MapRootEntity>,
-    players: Query<&PlayerId, With<Player>>,
-    mut occupancy: ResMut<MoverOccupancy>,
-) {
-    let grass = grass_cells(&tilemap);
-    let mut next_cell_index = 0usize;
-    for (player_index, owner) in players.iter().enumerate() {
-        let counts = initial_counts_for_owner(*owner);
-        let settler_spawn_index_base = player_index * INITIAL_SETTLERS;
-        let _ = spawn_initial_group(
-            &mut commands,
-            &balance,
-            &assets,
-            map_root.0,
-            &mut occupancy,
-            &grass,
-            &mut next_cell_index,
-            NpcKind::Settler,
-            counts.settlers,
-            *owner,
-            settler_spawn_index_base,
-        );
-
-        let pawn_spawn_index_base = settler_spawn_index_base + counts.settlers;
-        let pawn_target_count = counts.pawns + counts.archers + counts.lancers + counts.monks;
-        let mut spawned_pawns = Vec::new();
-        for pawns_spawned in 0..pawn_target_count {
-            let Some(cell) = next_free_grass_cell(&grass, &mut next_cell_index, &mut occupancy) else {
-                break;
-            };
-            let pawn_entity = spawn_npc(
-                &mut commands,
-                map_root.0,
-                &balance,
-                &assets,
-                NpcKind::Pawn,
-                cell,
-                pawn_spawn_index_base + pawns_spawned,
-                *owner,
-            );
-            spawned_pawns.push((pawn_entity, cell));
-        }
-
-        let archer_spawn_index_base = settler_spawn_index_base + counts.settlers;
-        let _ = convert_pawns_into_specialists(
-            &mut commands,
-            &balance,
-            &assets,
-            map_root.0,
-            &mut occupancy,
-            &grass,
-            &mut next_cell_index,
-            &mut spawned_pawns,
-            NpcKind::Archer,
-            counts.archers,
-            *owner,
-            archer_spawn_index_base,
-        );
-
-        let lancer_spawn_index_base = archer_spawn_index_base + counts.archers;
-        let _ = convert_pawns_into_specialists(
-            &mut commands,
-            &balance,
-            &assets,
-            map_root.0,
-            &mut occupancy,
-            &grass,
-            &mut next_cell_index,
-            &mut spawned_pawns,
-            NpcKind::Lancer,
-            counts.lancers,
-            *owner,
-            lancer_spawn_index_base,
-        );
-
-        let monk_spawn_index_base = lancer_spawn_index_base + counts.lancers;
-        let _ = convert_pawns_into_specialists(
-            &mut commands,
-            &balance,
-            &assets,
-            map_root.0,
-            &mut occupancy,
-            &grass,
-            &mut next_cell_index,
-            &mut spawned_pawns,
-            NpcKind::Monk,
-            counts.monks,
-            *owner,
-            monk_spawn_index_base,
-        );
-
-        let warrior_spawn_index_base = monk_spawn_index_base + counts.monks;
-        let _ = spawn_initial_group(
-            &mut commands,
-            &balance,
-            &assets,
-            map_root.0,
-            &mut occupancy,
-            &grass,
-            &mut next_cell_index,
-            NpcKind::Warrior,
-            counts.warriors,
-            *owner,
-            warrior_spawn_index_base,
-        );
-    }
 }
 
 fn facing_direction_for_look(look: Vec2) -> NpcFacingDirection {
@@ -1200,7 +1654,8 @@ pub fn npc_go_home_to_sleep(
             continue;
         }
 
-        let Some(footprint) = resident_of.and_then(|resident| residences.get(resident.0).ok()) else {
+        let Some(footprint) = resident_of.and_then(|resident| residences.get(resident.0).ok())
+        else {
             if motion
                 .as_ref()
                 .is_some_and(|motion| motion.goal == NpcMotionGoal::SleepHome)
@@ -1245,7 +1700,9 @@ pub fn npc_go_home_to_sleep(
             tf.translation.x = pos.x;
             tf.translation.y = pos.y;
             if motion.timer.just_finished() {
-                cell.0 = motion.target_cell;
+                if let Some(arrived_cell) = world_pos_to_cell(motion.end) {
+                    cell.0 = arrived_cell;
+                }
                 tf.translation.x = motion.end.x;
                 tf.translation.y = motion.end.y;
                 commands.entity(entity).remove::<NpcMotion>();
@@ -1278,7 +1735,6 @@ pub fn npc_go_home_to_sleep(
         commands.entity(entity).insert(NpcMotion {
             start,
             end,
-            target_cell: next,
             timer: Timer::from_seconds(
                 (distance / move_speed.units_per_sec).max(NPC_HOME_STEP_MIN_SECS),
                 TimerMode::Once,
@@ -1346,7 +1802,9 @@ pub fn npc_raid_enemy_factions(
             tf.translation.y = pos.y;
 
             if motion.timer.just_finished() {
-                cell.0 = motion.target_cell;
+                if let Some(arrived_cell) = world_pos_to_cell(motion.end) {
+                    cell.0 = arrived_cell;
+                }
                 tf.translation.x = motion.end.x;
                 tf.translation.y = motion.end.y;
                 commands.entity(entity).remove::<NpcMotion>();
@@ -1455,7 +1913,6 @@ pub fn npc_raid_enemy_factions(
         commands.entity(entity).insert(NpcMotion {
             start,
             end,
-            target_cell: next,
             timer: Timer::from_seconds(
                 (distance / move_speed.units_per_sec).max(NPC_RAID_STEP_MIN_SECS),
                 TimerMode::Once,

@@ -1,0 +1,36 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Test / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit*.xml
+.hypothesis/
+
+# Typecheck / lint caches
+.mypy_cache/
+.ruff_cache/
+.pytype/
+
+# Packaging / build outputs
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Local tooling / editor
+.tox/
+.nox/
+.idea/
+.vscode/
+.DS_Store
+
+# Logs
+*.log

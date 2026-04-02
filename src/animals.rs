@@ -1,23 +1,32 @@
 use bevy::prelude::*;
 use sheep::Sheep;
+use strum::EnumMessage;
+use strum_macros::EnumMessage;
 
 use crate::ducks::Duck;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Animal;
 
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, EnumMessage)]
 pub enum AnimalKind {
+    #[strum(message = "Duck")]
     Duck,
+    #[strum(message = "Sheep")]
     Sheep,
+    #[strum(message = "Cat")]
+    Cat,
+    #[strum(message = "Rat")]
+    Rat,
+    #[strum(message = "Mouse")]
+    Mouse,
+    #[strum(message = "Bird")]
+    Bird,
 }
 
 impl AnimalKind {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Duck => "Duck",
-            Self::Sheep => "Sheep",
-        }
+    pub fn label(self) -> &'static str {
+        self.get_message().expect("AnimalKind message must be defined")
     }
 }
 

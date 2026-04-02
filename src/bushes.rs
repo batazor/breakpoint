@@ -7,8 +7,9 @@ use sheep::MoverOccupancy;
 
 use crate::{
     gatherables::{WoodSource, WoodSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileMap, YSort, cell_center_local, grass_cells},
+    map::{CELL_SIZE, MapRootEntity, WorldSeedCandidates, YSort, cell_center_local},
     map_procgen::MapGenConfig,
+    save_game::PlayingFromSave,
 };
 
 const BUSH_FRAME_PX: u32 = 128;
@@ -19,8 +20,8 @@ const BUSH_WORLD_WIDTH: f32 = CELL_SIZE.x * 1.25;
 const BUSH_ANIM_FPS_MIN: f32 = 2.2;
 const BUSH_ANIM_FPS_MAX: f32 = 3.8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BushVariant {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum BushVariant {
     Bush1,
     Bush2,
     Bush3,
@@ -40,8 +41,9 @@ impl BushVariant {
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Bush {
-    variant: BushVariant,
-    frame: usize,
+    pub cell: IVec2,
+    pub(crate) variant: BushVariant,
+    pub(crate) frame: usize,
 }
 
 #[derive(Component)]
@@ -70,11 +72,12 @@ pub fn setup_bushes(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
-    tilemap: Res<TileMap>,
+    world_seed_candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
     mover_occupancy: Res<MoverOccupancy>,
+    from_save: Res<PlayingFromSave>,
 ) {
     commands.insert_resource(BushAssets {
         images: [
@@ -93,15 +96,19 @@ pub fn setup_bushes(
     });
 
     let mut blocked = std::collections::HashSet::new();
-    for cell in grass_cells(&tilemap) {
+    for &cell in &world_seed_candidates.bush_cells {
         if !mover_occupancy.is_free(cell) {
             blocked.insert(cell);
         }
     }
 
+    if from_save.0 {
+        return;
+    }
+
     let seed = map_gen.seed.unwrap_or(0xD3ADB33Fu64) ^ 0xB055_AA11u64;
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut candidates = grass_cells(&tilemap);
+    let mut candidates = world_seed_candidates.bush_cells.clone();
     candidates.retain(|cell| !blocked.contains(cell));
     candidates.shuffle(&mut rng);
 
@@ -111,6 +118,31 @@ pub fn setup_bushes(
     for cell in candidates.into_iter().take(bush_count) {
         spawn_bush(&mut commands, map_root.0, &balance, &mut rng, cell);
     }
+}
+
+pub(crate) fn spawn_saved_bush(
+    commands: &mut Commands,
+    map_root: Entity,
+    cell: IVec2,
+    variant: BushVariant,
+    frame: usize,
+    wood_left: u32,
+    translation: Vec3,
+) -> Entity {
+    let bush = commands
+        .spawn((
+            Name::new(format!("Bush {cell:?}")),
+            Bush { cell, variant, frame },
+            BushAnimation {
+                timer: Timer::from_seconds(1.0 / BUSH_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+            },
+            WoodSource::new(WoodSourceKind::Bush, wood_left),
+            YSort { base_z: 1.65 },
+            Transform::from_translation(translation),
+        ))
+        .id();
+    commands.entity(map_root).add_child(bush);
+    bush
 }
 
 fn spawn_bush(
@@ -138,7 +170,11 @@ fn spawn_bush(
     let bush = commands
         .spawn((
             Name::new(format!("Bush {cell:?}")),
-            Bush { variant, frame },
+            Bush {
+                cell,
+                variant,
+                frame,
+            },
             BushAnimation {
                 timer: Timer::from_seconds(
                     1.0 / rng.random_range(BUSH_ANIM_FPS_MIN..=BUSH_ANIM_FPS_MAX),

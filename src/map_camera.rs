@@ -17,6 +17,7 @@ use crate::{
 #[derive(Component, Debug)]
 pub struct MapNavigateCamera {
     pub target_scale: f32,
+    pub target_position: Option<Vec2>,
     pub zoom_velocity: f32,
     pub zoom_anchor_viewport: Vec2,
     pub zoom_anchor_world: Option<Vec2>,
@@ -81,10 +82,11 @@ pub fn map_camera_navigate(
     if keys.pressed(KeyCode::KeyD) {
         key_pan.x += 1.0;
     }
-    if key_pan != Vec2::ZERO {
+    if !hud_block.0 && key_pan != Vec2::ZERO {
         let v = key_pan.normalize() * PAN_KEYS_SPEED * dt;
         transform.translation.x += v.x;
         transform.translation.y += v.y;
+        nav.target_position = None;
     }
 
     const ZOOM_LINE: f32 = 1.12;
@@ -92,7 +94,8 @@ pub fn map_camera_navigate(
     let pan_active =
         mouse_buttons.pressed(MouseButton::Middle) || mouse_buttons.pressed(MouseButton::Right);
 
-    if pan_active && motion.delta != Vec2::ZERO {
+    if !hud_block.0 && pan_active && motion.delta != Vec2::ZERO {
+        nav.target_position = None;
         if let Some(cursor) = cursor {
             if let (Ok(w0), Ok(w1)) = (
                 camera.viewport_to_world_2d(global, cursor),
@@ -154,6 +157,12 @@ pub fn map_camera_navigate(
         let shift = world_before - world_after;
         transform.translation.x += shift.x;
         transform.translation.y += shift.y;
+    }
+
+    if let Some(target_position) = nav.target_position {
+        let focus_t = 1.0 - (-10.0 * dt).exp();
+        transform.translation.x += (target_position.x - transform.translation.x) * focus_t;
+        transform.translation.y += (target_position.y - transform.translation.y) * focus_t;
     }
 
     clamp_camera_to_map(&mut transform.translation, ortho);

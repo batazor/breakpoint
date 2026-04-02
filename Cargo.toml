@@ -6,15 +6,28 @@ resolver = "3"
 name = "breakpoint_2d"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94.1"
 
 [dependencies]
 game_types = { path = "crates/game_types" }
 sheep = { path = "crates/sheep" }
+big-brain = { git = "https://codeberg.org/stephanvs/big-brain", branch = "main" }
+big-brain-derive = { git = "https://codeberg.org/stephanvs/big-brain", branch = "main" }
 rand = "0.9"
 ron = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strum = "0.27"
+strum_macros = "0.27"
 bevy_ghx_proc_gen = { version = "0.8.0", default-features = false, features = ["bevy_ghx_grid"] }
+bevy_ecs_tilemap = "0.18.1"
+bevy_ecs_tiled = "0.11.3"
+bevy_firefly = { git = "https://github.com/PVDoriginal/firefly", branch = "main" }
 bevy_northstar = "0.6"
+bevy_yarnspinner = "0.8"
+bevy_yarnspinner_example_dialogue_view = "0.8"
+bevy_kira_audio = { version = "0.25.0", features = ["mp3"] }
 bevy = { version = "0.18.1", default-features = false, features = [
     "async_executor",
     "bevy_asset",
@@ -28,20 +41,29 @@ bevy = { version = "0.18.1", default-features = false, features = [
     "bevy_sprite_render",
     "bevy_state",
     "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
     "bevy_window",
     "bevy_winit",
     "custom_cursor",
     "default_font",
     "debug",
+    "file_watcher",
     "keyboard",
     "mouse",
     "multi_threaded",
     "png",
+    "picking",
     "reflect_auto_register",
+    "bevy_remote",
+    "scene",
     "std",
     "sysinfo_plugin",
-    "ui",
     "wayland",
     "webgl2",
     "x11",
 ] }
+bevy_asset_loader = { version = "0.25", features = ["2d"] }
+bevy_mod_debugdump = "0.15"
+bevy_vello = { git = "https://github.com/linebender/bevy_vello", branch = "main", features = ["lottie"] }
+pyri_tooltip = "0.6.0"

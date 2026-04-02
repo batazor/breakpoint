@@ -1,22 +1,102 @@
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     UpdatePhase,
+    asset_loading::in_playing_state,
     combat::{apply_damage, npc_ranged_attack_targets},
-    navigation::apply_npc_next_pos,
+    fx::SpriteFx,
+    game_audio::GameplayAudioEvent,
+    map::MapRootEntity,
+    navigation::follow_npc_waypoint_paths,
+    npc_ai::{NpcHealTargetPlan, NpcUtilityIntent, NpcUtilityIntentKind},
 };
 
 use super::*;
 
 pub struct NpcSupportPlugin;
 
+type MonkQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static NpcKind,
+        &'static NpcSkills,
+        &'static mut NpcHealAbility,
+        Option<&'static NpcUtilityIntent>,
+        Option<&'static NpcHealTargetPlan>,
+    ),
+    (With<Npc>, With<NpcHealAbility>),
+>;
+
+type AllyHealTargets<'w, 's> = ParamSet<
+    'w,
+    's,
+    (
+        Query<
+            'w,
+            's,
+            (
+                Entity,
+                &'static Transform,
+                &'static Hp,
+                &'static PlayerId,
+                &'static Sleep,
+            ),
+            With<Npc>,
+        >,
+        Query<'w, 's, &'static mut Hp, With<Npc>>,
+    ),
+>;
+
+type AnimalHealTargets<'w, 's> = ParamSet<
+    'w,
+    's,
+    (
+        Query<
+            'w,
+            's,
+            (
+                Entity,
+                &'static AnimalKind,
+                &'static Transform,
+                &'static Hp,
+                &'static Relations,
+                Option<&'static TamedBy>,
+            ),
+            (With<Animal>, Without<Npc>),
+        >,
+        Query<
+            'w,
+            's,
+            (
+                &'static AnimalKind,
+                &'static mut Hp,
+                &'static mut Relations,
+                Option<&'static TamedBy>,
+            ),
+            (With<Animal>, Without<Npc>),
+        >,
+    ),
+>;
+
+#[derive(SystemParam)]
+pub(crate) struct MonkHealWorld<'w, 's> {
+    time: Res<'w, Time>,
+    assets: Res<'w, NpcAssets>,
+    monks: MonkQuery<'w, 's>,
+    ally_targets: AllyHealTargets<'w, 's>,
+    animals: AnimalHealTargets<'w, 's>,
+}
+
 impl Plugin for NpcSupportPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
             npc_care_for_animals
-                .after(apply_npc_next_pos)
-                .in_set(UpdatePhase::Build),
+                .after(follow_npc_waypoint_paths)
+                .in_set(UpdatePhase::Build)
+                .run_if(in_playing_state),
         )
         .add_systems(
             Update,
@@ -24,176 +104,178 @@ impl Plugin for NpcSupportPlugin {
                 .chain()
                 .after(npc_ranged_attack_targets)
                 .before(apply_damage)
-                .in_set(UpdatePhase::Combat),
+                .in_set(UpdatePhase::Combat)
+                .run_if(in_playing_state),
         );
     }
 }
 
-fn monks_heal_allies(
-    mut commands: Commands,
-    time: Res<Time>,
-    clock: Res<GameClock>,
-    assets: Res<NpcAssets>,
-    mut monks: Query<
-        (
-            Entity,
-            &Transform,
-            &Vision,
-            &LookDirection,
-            &PlayerId,
-            &Sleep,
-            Option<&NpcMotion>,
-            &NpcSkills,
-            &mut NpcHealAbility,
-        ),
-        (With<Npc>, With<NpcHealAbility>),
-    >,
-    mut ally_targets: ParamSet<(
-        Query<(Entity, &Transform, &Hp, &PlayerId, &Sleep), With<Npc>>,
-        Query<&mut Hp, With<Npc>>,
-    )>,
-    mut animals: ParamSet<(
-        Query<
-            (Entity, &AnimalKind, &Transform, &Hp, &Relations, Option<&TamedBy>),
-            (With<Animal>, Without<Npc>),
-        >,
-        Query<
-            (&AnimalKind, &mut Hp, &mut Relations, Option<&TamedBy>),
-            (With<Animal>, Without<Npc>),
-        >,
-    )>,
-) {
-    for (monk_entity, monk_tf, vision, look, owner, sleep, motion, skills, mut heal) in &mut monks {
-        if sleep.sleeping {
+pub fn monks_heal_allies(mut commands: Commands, mut world: MonkHealWorld) {
+    for (monk_entity, kind, skills, mut heal, utility_intent, heal_plan) in &mut world.monks {
+        heal.cooldown.tick(world.time.delta());
+        if !matches!(kind, NpcKind::Monk)
+            || !utility_intent.is_some_and(|intent| intent.kind == NpcUtilityIntentKind::Support)
+        {
             continue;
         }
-        if motion.is_some_and(|motion| motion.goal == NpcMotionGoal::Raid) {
-            continue;
-        }
-
-        heal.cooldown.tick(time.delta());
         if !heal.cooldown.just_finished() {
             continue;
         }
 
-        let monk_pos = monk_tf.translation.truncate();
-        let effective_vision = Vision::new(vision.radius * clock.vision_multiplier(), vision.fov_deg);
-        let mut best_target: Option<(Entity, Vec3, u32, u32, bool)> = None;
-        let mut best_score = f32::MIN;
-
-        for (ally_entity, ally_tf, ally_hp, ally_owner, ally_sleep) in &ally_targets.p0() {
-            if ally_entity == monk_entity || *ally_owner != *owner || ally_sleep.sleeping {
-                continue;
-            }
-            if ally_hp.current >= ally_hp.max {
-                continue;
-            }
-
-            let ally_pos = ally_tf.translation.truncate();
-            let distance = monk_pos.distance(ally_pos);
-            if distance > heal.range {
-                continue;
-            }
-            if !crate::vision::can_see_point(monk_pos, &effective_vision, look, ally_pos) {
-                continue;
-            }
-
-            let missing = (ally_hp.max - ally_hp.current) as f32;
-            let score = missing * 3.0 - distance;
-            if score > best_score {
-                best_score = score;
-                best_target = Some((ally_entity, ally_tf.translation, ally_hp.current, ally_hp.max, false));
-            }
-        }
-
-        for (animal_entity, animal_kind, animal_tf, animal_hp, animal_relations, tamed_by) in
-            &animals.p0()
-        {
-            if animal_hp.current >= animal_hp.max {
-                continue;
-            }
-            if matches!(animal_kind, AnimalKind::Sheep)
-                && tamed_by.is_some_and(|tamed| tamed.0 != monk_entity)
-            {
-                continue;
-            }
-            let animal_pos = animal_tf.translation.truncate();
-            let distance = monk_pos.distance(animal_pos);
-            if distance > heal.range {
-                continue;
-            }
-            if !crate::vision::can_see_point(monk_pos, &effective_vision, look, animal_pos) {
-                continue;
-            }
-            if animal_relations
-                .tier_to_entity(monk_entity, RelationClass::Npc)
-                .is_hostile()
-            {
-                continue;
-            }
-            let missing = (animal_hp.max - animal_hp.current) as f32;
-            let score = missing
-                * match animal_kind {
-                    AnimalKind::Duck => 2.4,
-                    AnimalKind::Sheep => 2.6,
-                }
-                - distance;
-            if score > best_score {
-                best_score = score;
-                best_target = Some((
-                    animal_entity,
-                    animal_tf.translation,
-                    animal_hp.current,
-                    animal_hp.max,
-                    true,
-                ));
-            }
-        }
-
-        let Some((target_entity, target_translation, target_current, target_max, is_animal)) = best_target else {
+        let Some(heal_plan) = heal_plan else {
             continue;
         };
+        let target_entity = heal_plan.target;
 
-        let heal_amount = (heal.base_amount + skills.social as u32 / 2 + skills.intellect as u32 / 3)
-            .min(target_max.saturating_sub(target_current));
-        if heal_amount == 0 {
-            continue;
-        }
-
-        if is_animal {
-            if let Ok((animal_kind, mut hp, mut relations, _)) = animals.p1().get_mut(target_entity) {
+        if heal_plan.is_animal {
+            let target_snapshot = {
+                let animals_read = world.animals.p0();
+                let Ok((_, animal_kind, tf, hp, _, _)) = animals_read.get(target_entity) else {
+                    continue;
+                };
+                (*animal_kind, tf.translation, hp.current, hp.max)
+            };
+            let (animal_kind, target_translation, target_current, target_max) = target_snapshot;
+            {
+                let mut animals_write = world.animals.p1();
+                let Ok((_, mut hp, mut relations, _)) = animals_write.get_mut(target_entity) else {
+                    continue;
+                };
+                let heal_amount =
+                    (heal.base_amount + skills.social as u32 / 2 + skills.intellect as u32 / 3)
+                        .min(target_max.saturating_sub(target_current));
+                if heal_amount == 0 {
+                    continue;
+                }
                 hp.current = (hp.current + heal_amount).min(hp.max);
                 relations.add_score_to_entity(
                     monk_entity,
                     match animal_kind {
                         AnimalKind::Duck => DUCK_MONK_HEAL_RELATION_DELTA,
                         AnimalKind::Sheep => SHEEP_MONK_HEAL_RELATION_DELTA,
+                        AnimalKind::Cat => CAT_MONK_HEAL_RELATION_DELTA,
+                        AnimalKind::Rat => 2,
+                        AnimalKind::Mouse => 2,
+                        AnimalKind::Bird => 2,
                     },
                     RelationClass::Npc,
                 );
             }
-        } else if let Ok(mut hp) = ally_targets.p1().get_mut(target_entity) {
-            hp.current = (hp.current + heal_amount).min(hp.max);
+            commands.entity(monk_entity).insert(NpcHealFx::new_monk());
+            commands.spawn((
+                Name::new("MonkHealEffect"),
+                SpriteFx::monk_heal(),
+                Sprite {
+                    image: world.assets.monk.heal_effect_image.clone(),
+                    texture_atlas: Some(TextureAtlas {
+                        layout: world.assets.monk.heal_effect_layout.clone(),
+                        index: 0,
+                    }),
+                    custom_size: Some(Vec2::splat(monk::effect_world_size())),
+                    ..default()
+                },
+                YSort { base_z: 1.88 },
+                Transform::from_translation(
+                    target_translation + Vec3::new(0.0, CELL_SIZE.y * 0.2, 0.03),
+                ),
+            ));
+        } else {
+            let (target_translation, target_current, target_max) = {
+                let ally_read = world.ally_targets.p0();
+                let Ok((_, target_tf, target_hp, _, _)) = ally_read.get(target_entity) else {
+                    continue;
+                };
+                (target_tf.translation, target_hp.current, target_hp.max)
+            };
+            let heal_amount =
+                (heal.base_amount + skills.social as u32 / 2 + skills.intellect as u32 / 3)
+                    .min(target_max.saturating_sub(target_current));
+            if heal_amount == 0 {
+                continue;
+            }
+            if let Ok(mut hp) = world.ally_targets.p1().get_mut(target_entity) {
+                hp.current = (hp.current + heal_amount).min(hp.max);
+            } else {
+                continue;
+            }
+            commands.entity(monk_entity).insert(NpcHealFx::new_monk());
+            commands.spawn((
+                Name::new("MonkHealEffect"),
+                SpriteFx::monk_heal(),
+                Sprite {
+                    image: world.assets.monk.heal_effect_image.clone(),
+                    texture_atlas: Some(TextureAtlas {
+                        layout: world.assets.monk.heal_effect_layout.clone(),
+                        index: 0,
+                    }),
+                    custom_size: Some(Vec2::splat(monk::effect_world_size())),
+                    ..default()
+                },
+                YSort { base_z: 1.88 },
+                Transform::from_translation(
+                    target_translation + Vec3::new(0.0, CELL_SIZE.y * 0.2, 0.03),
+                ),
+            ));
         }
-        commands.entity(monk_entity).insert(NpcHealFx::new_monk());
-        commands.spawn((
-            Name::new("MonkHealEffect"),
-            MonkHealEffectFx {
-                timer: Timer::from_seconds(monk::effect_duration_secs(), TimerMode::Once),
-            },
-            Sprite {
-                image: assets.monk.heal_effect_image.clone(),
-                texture_atlas: Some(TextureAtlas {
-                    layout: assets.monk.heal_effect_layout.clone(),
-                    index: 0,
-                }),
-                custom_size: Some(Vec2::splat(monk::effect_world_size())),
-                ..default()
-            },
-            YSort { base_z: 1.88 },
-            Transform::from_translation(target_translation + Vec3::new(0.0, CELL_SIZE.y * 0.2, 0.03)),
-        ));
     }
+}
+
+type GatherNpcQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static NpcKind,
+        &'static Transform,
+        &'static NpcSkills,
+        &'static crate::npcs::NpcMood,
+        &'static Sleep,
+        &'static WorkSchedule,
+        Option<&'static NpcMotion>,
+        &'static mut NpcGathering,
+        Option<&'static EquippedTool>,
+        Option<&'static NpcUtilityIntent>,
+    ),
+    With<Npc>,
+>;
+
+type GoldGatherParam<'w, 's> = ParamSet<
+    'w,
+    's,
+    (
+        Query<
+            'w,
+            's,
+            (
+                Entity,
+                &'static Transform,
+                &'static GoldSource,
+                Option<&'static crate::gold::GoldMine>,
+            ),
+        >,
+        Query<
+            'w,
+            's,
+            (
+                Entity,
+                &'static Transform,
+                &'static mut GoldSource,
+                Option<&'static mut crate::gold::GoldMine>,
+            ),
+        >,
+    ),
+>;
+
+#[derive(SystemParam)]
+struct GatherWorld<'w, 's> {
+    time: Res<'w, Time>,
+    clock: Res<'w, GameClock>,
+    map_root: Res<'w, MapRootEntity>,
+    npcs: GatherNpcQuery<'w, 's>,
+    wood_q: Query<'w, 's, (&'static Transform, &'static mut WoodSource)>,
+    stone_q: Query<'w, 's, (Entity, &'static Transform, &'static mut StoneSource)>,
+    gold_q: GoldGatherParam<'w, 's>,
+    audio_events: MessageWriter<'w, GameplayAudioEvent>,
 }
 
 fn npc_care_for_animals(
@@ -208,6 +290,7 @@ fn npc_care_for_animals(
             &NpcRole,
             &PlayerId,
             &Sleep,
+            &WorkSchedule,
             Option<&NpcMotion>,
             &mut NpcAnimalCare,
             &mut Relations,
@@ -220,7 +303,13 @@ fn npc_care_for_animals(
     >,
     mut animals: ParamSet<(
         Query<
-            (Entity, &AnimalKind, &Transform, &Relations, Option<&TamedBy>),
+            (
+                Entity,
+                &AnimalKind,
+                &Transform,
+                &Relations,
+                Option<&TamedBy>,
+            ),
             (With<Animal>, Without<Npc>),
         >,
         Query<
@@ -238,12 +327,19 @@ fn npc_care_for_animals(
         role,
         owner,
         sleep,
+        schedule,
         motion,
         mut care,
         mut npc_relations,
     ) in &mut npcs
     {
         if sleep.sleeping {
+            continue;
+        }
+        if matches!(
+            schedule.activity_at(clock.current_hour_slot()),
+            ScheduleActivity::Free
+        ) {
             continue;
         }
         if motion.is_some_and(|motion| motion.goal == NpcMotionGoal::Raid) {
@@ -268,7 +364,8 @@ fn npc_care_for_animals(
         if matches!(*role, NpcRole::Farmer) && care.feed_cooldown.just_finished() {
             let mut best = None;
             let mut best_dist_sq = care.range * care.range;
-            for (animal_entity, animal_kind, animal_tf, animal_relations, _) in animals.p0().iter() {
+            for (animal_entity, animal_kind, animal_tf, animal_relations, _) in animals.p0().iter()
+            {
                 if !matches!(animal_kind, AnimalKind::Duck) {
                     continue;
                 }
@@ -309,7 +406,9 @@ fn npc_care_for_animals(
         if matches!(*role, NpcRole::AnimalKeeper) {
             let mut best = None;
             let mut best_dist_sq = care.range * care.range;
-            for (animal_entity, animal_kind, animal_tf, animal_relations, tamed_by) in animals.p0().iter() {
+            for (animal_entity, animal_kind, animal_tf, animal_relations, tamed_by) in
+                animals.p0().iter()
+            {
                 if !matches!(animal_kind, AnimalKind::Sheep) {
                     continue;
                 }
@@ -372,33 +471,35 @@ fn npc_care_for_animals(
     }
 }
 
-fn npc_gather_resources(
-    mut commands: Commands,
-    time: Res<Time>,
-    clock: Res<GameClock>,
-    map_root: Res<MapRootEntity>,
-    mut npcs: Query<
-        (
-            Entity,
-            &NpcKind,
-            &Transform,
-            &NpcSkills,
-            &Sleep,
-            Option<&NpcMotion>,
-            &mut NpcGathering,
-            Option<&EquippedTool>,
-        ),
-        With<Npc>,
-    >,
-    mut wood_q: Query<(&Transform, &mut WoodSource)>,
-    mut stone_q: Query<(Entity, &Transform, &mut StoneSource)>,
-    mut gold_q: Query<(Entity, &Transform, &mut GoldSource)>,
-) {
-    for (npc_entity, npc_kind, npc_tf, skills, sleep, motion, mut gathering, equipped) in &mut npcs {
+fn npc_gather_resources(mut commands: Commands, mut world: GatherWorld) {
+    let current_hour = world.clock.current_hour_slot();
+    for (
+        npc_entity,
+        npc_kind,
+        npc_tf,
+        skills,
+        mood,
+        sleep,
+        schedule,
+        motion,
+        mut gathering,
+        equipped,
+        utility_intent,
+    ) in &mut world.npcs
+    {
         if sleep.sleeping {
             continue;
         }
+        if !matches!(schedule.activity_at(current_hour), ScheduleActivity::Work) {
+            continue;
+        }
         if motion.is_some_and(|motion| motion.goal == NpcMotionGoal::Raid) {
+            continue;
+        }
+        if matches!(npc_kind, NpcKind::Goblin)
+            && !utility_intent
+                .is_some_and(|intent| intent.kind == NpcUtilityIntentKind::WorkEconomy)
+        {
             continue;
         }
         let Some(tool_kind) = equipped.map(|tool| tool.kind) else {
@@ -414,13 +515,19 @@ fn npc_gather_resources(
             continue;
         }
 
-        let mining_multiplier = skills.mining_speed_multiplier() * clock.work_multiplier();
+        let mood_multiplier = if mood.current >= 0.0 {
+            1.0
+        } else {
+            (1.0 + mood.current / 70.0).clamp(0.75, 1.0)
+        };
+        let mining_multiplier =
+            skills.mining_speed_multiplier() * world.clock.work_multiplier() * mood_multiplier;
         let cooldown_secs = (tool_spec.cooldown_secs / mining_multiplier).max(0.1);
         if (gathering.cooldown.duration().as_secs_f32() - cooldown_secs).abs() > 0.001 {
             gathering.cooldown = Timer::from_seconds(cooldown_secs, TimerMode::Repeating);
         }
 
-        gathering.cooldown.tick(time.delta());
+        gathering.cooldown.tick(world.time.delta());
         if !gathering.cooldown.just_finished() {
             continue;
         }
@@ -428,13 +535,17 @@ fn npc_gather_resources(
         let npc_pos = npc_tf.translation.truncate();
         let gather_amount = gathering.base_amount
             + tool_spec.combat_damage / 2
-            + ((skills.mining_yield_bonus() as f32) * clock.work_multiplier()).round() as u32;
+            + ((skills.mining_yield_bonus() as f32) * world.clock.work_multiplier()).round() as u32;
 
         if can_gather_mountains {
             let mut best_gold = None;
             let mut best_gold_dist_sq = gathering.range * gathering.range;
-            for (entity, tf, source) in &gold_q {
-                if source.gold_left == 0 {
+            for (entity, tf, source, mine) in &world.gold_q.p0() {
+                if source.gold_left == 0
+                    || mine.is_some_and(|mine| {
+                        matches!(mine.state, crate::gold::GoldMineState::Destroyed)
+                    })
+                {
                     continue;
                 }
                 let dist_sq = npc_pos.distance_squared(tf.translation.truncate());
@@ -445,32 +556,41 @@ fn npc_gather_resources(
             }
 
             if let Some(entity) = best_gold {
-                let Ok((entity, tf, mut source)) = gold_q.get_mut(entity) else {
+                let mut gold_targets = world.gold_q.p1();
+                let Ok((entity, tf, mut source, mine)) = gold_targets.get_mut(entity) else {
                     continue;
                 };
                 let mined = source.gold_left.min(gather_amount);
                 source.gold_left -= mined;
                 if mined > 0 {
-                    if matches!(npc_kind, NpcKind::Pawn) {
-                        commands.entity(npc_entity).insert(NpcWorkFx::new_pawn());
+                    world.audio_events.write(GameplayAudioEvent::ResourceMine);
+                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                        commands.entity(npc_entity).insert(match npc_kind {
+                            NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
+                            _ => NpcWorkFx::new_pawn(),
+                        });
                     }
                     spawn_world_item(
                         &mut commands,
-                        map_root.0,
+                        world.map_root.0,
                         ItemKind::Gold,
                         mined,
                         tf.translation,
                     );
                 }
                 if source.gold_left == 0 {
-                    commands.entity(entity).despawn();
+                    if let Some(mut mine) = mine {
+                        mine.state = crate::gold::GoldMineState::Inactive;
+                    } else {
+                        commands.entity(entity).despawn();
+                    }
                 }
                 continue;
             }
 
             let mut best_stone = None;
             let mut best_stone_dist_sq = gathering.range * gathering.range;
-            for (entity, tf, source) in &stone_q {
+            for (entity, tf, source) in &world.stone_q {
                 if source.stone_left == 0 {
                     continue;
                 }
@@ -482,18 +602,22 @@ fn npc_gather_resources(
             }
 
             if let Some(entity) = best_stone {
-                let Ok((entity, tf, mut source)) = stone_q.get_mut(entity) else {
+                let Ok((entity, tf, mut source)) = world.stone_q.get_mut(entity) else {
                     continue;
                 };
                 let mined = source.stone_left.min(gather_amount);
                 source.stone_left -= mined;
                 if mined > 0 {
-                    if matches!(npc_kind, NpcKind::Pawn) {
-                        commands.entity(npc_entity).insert(NpcWorkFx::new_pawn());
+                    world.audio_events.write(GameplayAudioEvent::ResourceMine);
+                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                        commands.entity(npc_entity).insert(match npc_kind {
+                            NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
+                            _ => NpcWorkFx::new_pawn(),
+                        });
                     }
                     spawn_world_item(
                         &mut commands,
-                        map_root.0,
+                        world.map_root.0,
                         ItemKind::Stone,
                         mined,
                         tf.translation,
@@ -509,7 +633,7 @@ fn npc_gather_resources(
         if can_gather_wood {
             let mut best_tree = None;
             let mut best_tree_dist_sq = gathering.range * gathering.range;
-            for (tf, source) in &wood_q {
+            for (tf, source) in &world.wood_q {
                 if source.wood_left == 0 {
                     continue;
                 }
@@ -520,25 +644,29 @@ fn npc_gather_resources(
                 }
             }
 
-            if let Some(translation) = best_tree {
-                if let Some((_, mut source)) = wood_q
+            if let Some(translation) = best_tree
+                && let Some((_, mut source)) = world
+                    .wood_q
                     .iter_mut()
                     .find(|(tf, source)| tf.translation == translation && source.wood_left > 0)
-                {
-                    let chopped = source.wood_left.min(gather_amount);
-                    source.wood_left -= chopped;
-                    if chopped > 0 {
-                        if matches!(npc_kind, NpcKind::Pawn) {
-                            commands.entity(npc_entity).insert(NpcWorkFx::new_pawn());
-                        }
-                        spawn_world_item(
-                            &mut commands,
-                            map_root.0,
-                            ItemKind::Wood,
-                            chopped,
-                            translation,
-                        );
+            {
+                let chopped = source.wood_left.min(gather_amount);
+                source.wood_left -= chopped;
+                if chopped > 0 {
+                    world.audio_events.write(GameplayAudioEvent::ResourceChop);
+                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                        commands.entity(npc_entity).insert(match npc_kind {
+                            NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
+                            _ => NpcWorkFx::new_pawn(),
+                        });
                     }
+                    spawn_world_item(
+                        &mut commands,
+                        world.map_root.0,
+                        ItemKind::Wood,
+                        chopped,
+                        translation,
+                    );
                 }
             }
         }

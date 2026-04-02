@@ -65,10 +65,7 @@ pub fn animation_fps(state: NpcAnimationState) -> f32 {
         NpcAnimationState::Idle => IDLE_FPS,
         NpcAnimationState::Run => RUN_FPS,
         NpcAnimationState::Work => WORK_FPS,
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal => IDLE_FPS,
+        _ => IDLE_FPS,
     }
 }
 
@@ -77,10 +74,7 @@ pub fn animation_frames(state: NpcAnimationState) -> usize {
         NpcAnimationState::Idle => IDLE_FRAMES,
         NpcAnimationState::Run => RUN_FRAMES,
         NpcAnimationState::Work => WORK_FRAMES,
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal => IDLE_FRAMES,
+        _ => IDLE_FRAMES,
     }
 }
 
@@ -105,10 +99,7 @@ pub fn apply_animation_frame(
             work_image_for_tool(assets, equipped),
             &assets.pawn.interact_layout,
         ),
-        NpcAnimationState::Shoot
-        | NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal => (&assets.pawn.idle_image, &assets.pawn.idle_layout),
+        _ => (&assets.pawn.idle_image, &assets.pawn.idle_layout),
     };
     sprite.image = image.clone();
     sprite.texture_atlas = Some(TextureAtlas {

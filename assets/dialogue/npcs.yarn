@@ -1,0 +1,150 @@
+title: NpcVariables
+---
+<<declare $npc_name = "" as string>>
+<<declare $npc_faction = "" as string>>
+<<declare $npc_age = "" as string>>
+<<declare $npc_role = "" as string>>
+===
+
+title: NpcSettlerIntro
+---
+{$npc_name}: О чём хочешь поговорить?
+-> Привет
+    {$npc_name}: Привет. Я из фракции {$npc_faction}. День сегодня спокойный, и это уже неплохо.
+    <<jump NpcSettlerIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}. Моя роль сейчас {$npc_role}. Я обычный житель поселения и делаю то, что нужнее всего: помогаю, ношу, строю, выживаю.
+    <<jump NpcSettlerIntro>>
+-> До встречи
+    {$npc_name}: До встречи.
+===
+
+title: NpcPawnIntro
+---
+{$npc_name}: Что тебе нужно?
+-> Привет
+    {$npc_name}: Привет. Если не горит, я бы лучше вернулся к работе у {$npc_faction}.
+    <<jump NpcPawnIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}, я {$npc_role}. Рублю, копаю, строю, таскаю. На таких как я держится половина поселения, просто это не всегда заметно.
+    <<jump NpcPawnIntro>>
+-> До встречи
+    {$npc_name}: Ладно, я пошёл.
+===
+
+title: NpcArcherIntro
+---
+{$npc_name}: Слушаю.
+-> Привет
+    {$npc_name}: Привет. Пока у меня есть стрелы и высокая точка, всё под контролем.
+    <<jump NpcArcherIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}, я {$npc_role} у {$npc_faction}. Держу дистанцию и прикрываю наших. В ближний бой без нужды не лезу.
+    <<jump NpcArcherIntro>>
+-> До встречи
+    {$npc_name}: Не стой на линии выстрела.
+===
+
+title: NpcLancerIntro
+---
+{$npc_name}: Говори.
+-> Привет
+    {$npc_name}: Привет. Чем короче разговор, тем крепче строй.
+    <<jump NpcLancerIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}. Я {$npc_role} и держу фронт. Моя работа простая: не пустить врага к тем, кто стоит за мной.
+    <<jump NpcLancerIntro>>
+-> До встречи
+    {$npc_name}: Возвращаюсь в строй.
+===
+
+title: NpcMonkIntro
+---
+{$npc_name}: Мир тебе.
+-> Привет
+    {$npc_name}: Мир тебе. Тишина и порядок лечат не хуже моих рук.
+    <<jump NpcMonkIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}. Я {$npc_role} у {$npc_faction}, служу в монастыре, лечу раненых и стараюсь удержать людей от лишней жестокости.
+    <<jump NpcMonkIntro>>
+-> До встречи
+    {$npc_name}: Пусть путь будет спокойным.
+===
+
+title: NpcWarriorIntro
+---
+{$npc_name}: Да?
+-> Привет
+    {$npc_name}: Привет. Если будет бой, держись за спиной у щита и подальше от моего замаха.
+    <<jump NpcWarriorIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}, моя роль {$npc_role}. Я воин ближнего боя: врываюсь первым, выдерживаю удар и ломаю строй там, где нужно продавить.
+    <<jump NpcWarriorIntro>>
+-> До встречи
+    {$npc_name}: Будь начеку.
+===
+
+title: NpcBarrelIntro
+---
+{$npc_name}: Хе-хе. Чего надо?
+-> Привет
+    {$npc_name}: Привет? Ха. Хорошо, что ты подошёл раньше, чем я взорвался.
+    <<jump NpcBarrelIntro>>
+-> Расскажи о себе
+    {$npc_name}: Я {$npc_role} из {$npc_faction}. Прячусь в бочке, подъезжаю ближе и превращаю неприятности в большой хлопок.
+    <<jump NpcBarrelIntro>>
+-> До встречи
+    {$npc_name}: Только не подходи слишком близко в следующий раз.
+===
+
+title: NpcTntIntro
+---
+{$npc_name}: Быстро говори.
+-> Привет
+    {$npc_name}: Привет. Если видишь у меня шашку, лучше не стой рядом с целью.
+    <<jump NpcTntIntro>>
+-> Расскажи о себе
+    {$npc_name}: Мне {$npc_age}, я {$npc_role}. Метаю динамит и лучше всего ломаю скопления врагов, здания и чужие планы.
+    <<jump NpcTntIntro>>
+-> До встречи
+    {$npc_name}: Ладно. У меня ещё есть что поджечь.
+===
+
+title: NpcTorchIntro
+---
+{$npc_name}: А?
+-> Привет
+    {$npc_name}: Привет. Люблю сухое дерево, кривые крыши и чужие стены.
+    <<jump NpcTorchIntro>>
+-> Расскажи о себе
+    {$npc_name}: Я {$npc_role} из {$npc_faction}. Лучше всего работаю против зданий: огонь делает за меня половину дела.
+    <<jump NpcTorchIntro>>
+-> До встречи
+    {$npc_name}: Если увидишь дым, значит я уже рядом.
+===
+
+title: NpcSpecificTNTGoblin1
+---
+TNT Goblin 1: Это я. Первый подрывник в лагере и, скорее всего, самый полезный.
+-> Привет
+    TNT Goblin 1: Привет. Если ищешь аккуратную работу, ты подошёл не к тому гоблину.
+    <<jump NpcSpecificTNTGoblin1>>
+-> Расскажи о себе
+    TNT Goblin 1: Я не просто {$npc_role}. Меня в лагере знают по имени. Когда нужно проломить оборону или посеять панику, зовут именно меня.
+    <<jump NpcSpecificTNTGoblin1>>
+-> До встречи
+    TNT Goblin 1: Только не трогай мой динамит.
+===
+
+title: NpcSpecificTorchGoblin1
+---
+Torch Goblin 1: Ну что, поговорим о хорошем огне?
+-> Привет
+    Torch Goblin 1: Привет. Я люблю, когда ночь сухая, а крыши деревянные.
+    <<jump NpcSpecificTorchGoblin1>>
+-> Расскажи о себе
+    Torch Goblin 1: В лагере много злых морд, но я особенный. Я не просто дерусь, я оставляю после себя свет, жар и пепел.
+    <<jump NpcSpecificTorchGoblin1>>
+-> До встречи
+    Torch Goblin 1: Если увидишь зарево, знай, я уже поработал.
+===

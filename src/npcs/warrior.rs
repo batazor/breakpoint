@@ -60,7 +60,7 @@ pub fn animation_fps(state: NpcAnimationState) -> f32 {
         NpcAnimationState::Run => RUN_FPS,
         NpcAnimationState::Defend => GUARD_FPS,
         NpcAnimationState::Attack => ATTACK_FPS,
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => IDLE_FPS,
+        _ => IDLE_FPS,
     }
 }
 
@@ -72,14 +72,13 @@ pub fn animation_frames(
         NpcAnimationState::Idle => IDLE_FRAMES,
         NpcAnimationState::Run => RUN_FRAMES,
         NpcAnimationState::Defend => GUARD_FRAMES,
-        NpcAnimationState::Attack => match melee_variant.unwrap_or(NpcMeleeFxVariant::WarriorAttack1)
-        {
-            NpcMeleeFxVariant::WarriorAttack2 => ATTACK2_FRAMES,
-            _ => ATTACK1_FRAMES,
-        },
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => {
-            IDLE_FRAMES
+        NpcAnimationState::Attack => {
+            match melee_variant.unwrap_or(NpcMeleeFxVariant::WarriorAttack1) {
+                NpcMeleeFxVariant::WarriorAttack2 => ATTACK2_FRAMES,
+                _ => ATTACK1_FRAMES,
+            }
         }
+        _ => IDLE_FRAMES,
     }
 }
 
@@ -96,15 +95,17 @@ pub fn apply_animation_frame(
         NpcAnimationState::Defend => (&assets.warrior.guard_image, &assets.warrior.guard_layout),
         NpcAnimationState::Attack => {
             match melee_variant.unwrap_or(NpcMeleeFxVariant::WarriorAttack1) {
-                NpcMeleeFxVariant::WarriorAttack2 => {
-                    (&assets.warrior.attack2_image, &assets.warrior.attack2_layout)
-                }
-                _ => (&assets.warrior.attack1_image, &assets.warrior.attack1_layout),
+                NpcMeleeFxVariant::WarriorAttack2 => (
+                    &assets.warrior.attack2_image,
+                    &assets.warrior.attack2_layout,
+                ),
+                _ => (
+                    &assets.warrior.attack1_image,
+                    &assets.warrior.attack1_layout,
+                ),
             }
         }
-        NpcAnimationState::Shoot | NpcAnimationState::Heal | NpcAnimationState::Work => {
-            (&assets.warrior.idle_image, &assets.warrior.idle_layout)
-        }
+        _ => (&assets.warrior.idle_image, &assets.warrior.idle_layout),
     };
     sprite.image = image.clone();
     sprite.texture_atlas = Some(TextureAtlas {

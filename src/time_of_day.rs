@@ -2,7 +2,7 @@ use bevy::{prelude::*, time::Virtual};
 
 const DEFAULT_DAY_LENGTH_SECS: f32 = 240.0;
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GameClock {
     pub day: u32,
     pub time_of_day_hours: f32,
@@ -49,7 +49,7 @@ impl GameClock {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum GameSpeedPreset {
     #[default]
     Normal,

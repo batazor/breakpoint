@@ -1,9 +1,6 @@
 use bevy::prelude::*;
 
-use crate::{
-    inventory::ItemKind,
-    map::CELL_SIZE,
-};
+use crate::{inventory::ItemKind, map::CELL_SIZE};
 
 use super::{NpcAnimationState, NpcAssets};
 
@@ -57,10 +54,7 @@ pub fn animation_fps(state: NpcAnimationState) -> f32 {
         NpcAnimationState::Idle => IDLE_FPS,
         NpcAnimationState::Run => RUN_FPS,
         NpcAnimationState::Shoot => SHOOT_FPS,
-        NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal
-        | NpcAnimationState::Work => IDLE_FPS,
+        _ => IDLE_FPS,
     }
 }
 
@@ -69,10 +63,7 @@ pub fn animation_frames(state: NpcAnimationState) -> usize {
         NpcAnimationState::Idle => IDLE_FRAMES,
         NpcAnimationState::Run => RUN_FRAMES,
         NpcAnimationState::Shoot => SHOOT_FRAMES,
-        NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal
-        | NpcAnimationState::Work => IDLE_FRAMES,
+        _ => IDLE_FRAMES,
     }
 }
 
@@ -86,10 +77,7 @@ pub fn apply_animation_frame(
         NpcAnimationState::Idle => (&assets.archer.idle_image, &assets.archer.idle_layout),
         NpcAnimationState::Run => (&assets.archer.run_image, &assets.archer.run_layout),
         NpcAnimationState::Shoot => (&assets.archer.shoot_image, &assets.archer.shoot_layout),
-        NpcAnimationState::Attack
-        | NpcAnimationState::Defend
-        | NpcAnimationState::Heal
-        | NpcAnimationState::Work => (&assets.archer.idle_image, &assets.archer.idle_layout),
+        _ => (&assets.archer.idle_image, &assets.archer.idle_layout),
     };
     sprite.image = image.clone();
     sprite.texture_atlas = Some(TextureAtlas {

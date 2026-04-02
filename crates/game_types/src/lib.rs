@@ -340,6 +340,43 @@ pub struct WaterRockBalance {
     pub stone_max: u32,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct StartingResources {
+    pub food: u32,
+    pub wood: u32,
+    pub stone: u32,
+    pub gold: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct StartingResourcesBalance {
+    pub human: StartingResources,
+    pub orc: StartingResources,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RelationshipDriftBalance {
+    pub faction_daily_step: i16,
+    pub default_daily_step: i16,
+    pub explicit_daily_step: i16,
+    pub same_faction_baseline: i16,
+    pub ally_faction_baseline: i16,
+    pub enemy_faction_baseline: i16,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct FactionDiplomacyBalance {
+    pub human_human: i16,
+    pub human_orc: i16,
+    pub orc_orc: i16,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct MusicBalance {
+    pub menu_volume_db: f32,
+    pub gameplay_volume_db: f32,
+}
+
 #[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 pub struct GameBalance {
     pub settler: SettlerBalance,
@@ -350,6 +387,10 @@ pub struct GameBalance {
     pub bush: BushBalance,
     pub rock: RockBalance,
     pub water_rock: WaterRockBalance,
+    pub starting_resources: StartingResourcesBalance,
+    pub faction_diplomacy: FactionDiplomacyBalance,
+    pub music: MusicBalance,
+    pub relationship_drift: RelationshipDriftBalance,
 }
 
 impl Default for GameBalance {
@@ -404,6 +445,37 @@ impl Default for GameBalance {
             water_rock: WaterRockBalance {
                 stone_min: 20,
                 stone_max: 70,
+            },
+            starting_resources: StartingResourcesBalance {
+                human: StartingResources {
+                    food: 24,
+                    wood: 52,
+                    stone: 12,
+                    gold: 0,
+                },
+                orc: StartingResources {
+                    food: 20,
+                    wood: 44,
+                    stone: 10,
+                    gold: 0,
+                },
+            },
+            faction_diplomacy: FactionDiplomacyBalance {
+                human_human: 55,
+                human_orc: -70,
+                orc_orc: 35,
+            },
+            music: MusicBalance {
+                menu_volume_db: -17.5,
+                gameplay_volume_db: -20.5,
+            },
+            relationship_drift: RelationshipDriftBalance {
+                faction_daily_step: 4,
+                default_daily_step: 2,
+                explicit_daily_step: 4,
+                same_faction_baseline: 28,
+                ally_faction_baseline: 14,
+                enemy_faction_baseline: -24,
             },
         }
     }

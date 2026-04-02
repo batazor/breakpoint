@@ -49,4 +49,35 @@
         stone_min: 20,
         stone_max: 70,
     ),
+    starting_resources: (
+        human: (
+            food: 24,
+            wood: 52,
+            stone: 12,
+            gold: 0,
+        ),
+        orc: (
+            food: 20,
+            wood: 44,
+            stone: 10,
+            gold: 0,
+        ),
+    ),
+    faction_diplomacy: (
+        human_human: 55,
+        human_orc: -70,
+        orc_orc: 35,
+    ),
+    music: (
+        menu_volume_db: -17.5,
+        gameplay_volume_db: -20.5,
+    ),
+    relationship_drift: (
+        faction_daily_step: 4,
+        default_daily_step: 2,
+        explicit_daily_step: 4,
+        same_faction_baseline: 28,
+        ally_faction_baseline: 14,
+        enemy_faction_baseline: -24,
+    ),
 )

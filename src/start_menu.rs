@@ -18,8 +18,8 @@ const MENU_PANEL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
 const MENU_PANEL_BORDER: Color = Color::srgb(0.78, 0.62, 0.24);
 const MENU_CARD_BACKGROUND: Color = Color::srgba(0.16, 0.17, 0.18, 0.88);
 const MENU_TEXT_TITLE: Color = Color::srgb(0.96, 0.91, 0.77);
-const MENU_TEXT_MUTED: Color = Color::srgb(0.61, 0.59, 0.53);
-const MENU_TEXT_DISABLED: Color = Color::srgb(0.45, 0.47, 0.49);
+const MENU_TEXT_MUTED: Color = Color::srgb(0.75, 0.73, 0.65);
+const MENU_TEXT_DISABLED: Color = Color::srgb(0.68, 0.66, 0.62);
 const MENU_ACCENT_SETTINGS: Color = Color::srgb(0.87, 0.70, 0.32);
 /// Match card caption; brighter than `MENU_TEXT_MUTED` for contrast on brown.
 const MENU_MATCH_LABEL: Color = Color::srgb(0.82, 0.78, 0.70);
@@ -158,9 +158,9 @@ fn setup_start_menu(
             root.spawn((
                 Name::new("StartMenuBackgroundGlow"),
                 UiLayout::window()
-                    .pos((Rl(7.0), Rl(18.0)))
+                    .pos((Rl(5.0), Rl(16.0)))
                     .anchor(Anchor::TOP_LEFT)
-                    .size((Ab(460.0), Ab(340.0)))
+                    .size((Ab(480.0), Ab(380.0)))
                     .pack(),
                 UiMeshPlane2d,
                 UiDepth::Add(0.0),
@@ -195,7 +195,7 @@ fn setup_start_menu(
                 ));
                 brand.spawn((
                     UiLayout::window()
-                        .pos((Ab(0.0), Ab(92.0)))
+                        .pos((Ab(0.0), Ab(94.0)))
                         .anchor(Anchor::TOP_LEFT)
                         .size((Ab(420.0), Ab(120.0)))
                         .pack(),
@@ -210,7 +210,7 @@ fn setup_start_menu(
                         font_size: 20.0,
                         ..default()
                     },
-                    TextColor(MENU_TEXT_MUTED),
+                    TextColor(Color::srgb(0.82, 0.78, 0.70)),
                     Pickable::IGNORE,
                 ));
                 brand
@@ -292,15 +292,15 @@ fn setup_start_menu(
             root.spawn((
                 Name::new("StartMenuMenuColumn"),
                 UiLayout::window()
-                    .pos((Vw(58.0), Vh(49.0)))
+                    .pos((Vw(58.0), Vh(50.0)))
                     .anchor(Anchor::CENTER)
-                    .size((Vw(29.0), Vh(46.0)))
+                    .size((Vw(29.0), Vh(48.0)))
                     .pack(),
                 UiDepth::Add(1.0),
             ))
             .with_children(|col| {
                 let panel_w = 500.0_f32;
-                let panel_h = 384.0_f32;
+                let panel_h = 420.0_f32;
                 col.spawn((
                     UiLayout::window()
                         .pos((Ab(0.0), Ab(0.0)))
@@ -324,8 +324,8 @@ fn setup_start_menu(
 
                 let btn_w = 444.0_f32;
                 let btn_h = 58.0_f32;
-                let pad = 26.0_f32;
-                let gap = 12.0_f32;
+                let pad = 30.0_f32;
+                let gap = 14.0_f32;
                 let y = |i: usize| pad + (i as f32) * (btn_h + gap);
 
                 let spawn_btn = |parent: &mut ChildSpawnerCommands<'_>,
@@ -389,9 +389,9 @@ fn setup_start_menu(
                 col.spawn((
                     StartMenuContinueHint,
                     UiLayout::window()
-                        .pos((Ab(pad), Ab(y(4) + 8.0)))
+                        .pos((Ab(pad), Ab(y(4) + 16.0)))
                         .anchor(Anchor::TOP_LEFT)
-                        .size((Ab(btn_w), Ab(48.0)))
+                        .size((Ab(btn_w), Ab(56.0)))
                         .pack(),
                     UiTextSize::from(Ab(ui_type::HINT_PX)),
                     Text2d::new(menu.hint),
@@ -400,7 +400,7 @@ fn setup_start_menu(
                         font_size: ui_type::HINT_PX,
                         ..default()
                     },
-                    TextColor(MENU_TEXT_MUTED),
+                    TextColor(Color::srgb(0.82, 0.78, 0.70)),
                     Visibility::Hidden,
                     Pickable::IGNORE,
                 ));

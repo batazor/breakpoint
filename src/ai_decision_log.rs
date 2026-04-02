@@ -48,7 +48,10 @@ pub struct AiDecisionLog {
 
 impl AiDecisionLog {
     fn ensure_open(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let mut guard = self.writer.lock().expect("ai decision log mutex poisoned");
+        let mut guard = self.writer.lock().unwrap_or_else(|poisoned| {
+            warn!("ai decision log mutex was poisoned, recovering");
+            poisoned.into_inner()
+        });
         if guard.is_some() {
             return Ok(());
         }
@@ -82,7 +85,10 @@ impl AiDecisionLog {
             bevy::log::warn!("ai_decision_log: could not open {}", config.path.display());
             return;
         }
-        let mut guard = self.writer.lock().expect("ai decision log mutex poisoned");
+        let mut guard = self.writer.lock().unwrap_or_else(|poisoned| {
+            warn!("ai decision log mutex was poisoned, recovering");
+            poisoned.into_inner()
+        });
         let Some(writer) = guard.as_mut() else {
             return;
         };

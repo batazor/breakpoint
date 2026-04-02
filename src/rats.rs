@@ -240,8 +240,8 @@ fn update_rats(
 
         if let Some(anchor) = choose_rat_anchor(&mines) {
             let current_anchor = brain.colony_anchor;
-            brain.colony_anchor +=
-                (anchor - current_anchor) * (time.delta_secs() * 0.45 * clock.work_multiplier()).clamp(0.0, 1.0);
+            brain.colony_anchor += (anchor - current_anchor)
+                * (time.delta_secs() * 0.45 * clock.work_multiplier()).clamp(0.0, 1.0);
         }
 
         if brain.state == RatState::Walking {
@@ -258,7 +258,18 @@ fn update_rats(
     }
 }
 
-fn move_rats(time: Res<Time>, mut rats: Query<(&MoveSpeed, &mut LookDirection, &mut Transform, &mut RatBrain), With<Rat>>) {
+fn move_rats(
+    time: Res<Time>,
+    mut rats: Query<
+        (
+            &MoveSpeed,
+            &mut LookDirection,
+            &mut Transform,
+            &mut RatBrain,
+        ),
+        With<Rat>,
+    >,
+) {
     for (speed, mut look, mut tf, mut brain) in &mut rats {
         if brain.state != RatState::Walking {
             continue;
@@ -288,13 +299,24 @@ fn animate_rats(
     time: Res<Time>,
     mut commands: Commands,
     clock: Res<GameClock>,
-    mut rats: Query<(Entity, &mut RatBrain, &mut Sprite, &Hp, Option<&RatDeathDay>), With<Rat>>,
+    mut rats: Query<
+        (
+            Entity,
+            &mut RatBrain,
+            &mut Sprite,
+            &Hp,
+            Option<&RatDeathDay>,
+        ),
+        With<Rat>,
+    >,
 ) {
     for (entity, mut brain, mut sprite, hp, death_day) in &mut rats {
         if hp.current == 0 && death_day.is_none() {
             brain.state = RatState::Dead;
             brain.clip = RatClip::Dead;
-            commands.entity(entity).insert(RatDeathDay { day: clock.day });
+            commands
+                .entity(entity)
+                .insert(RatDeathDay { day: clock.day });
         } else if hp.current > 0 && matches!(brain.state, RatState::Walking | RatState::Waiting) {
             // no-op
         } else if hp.current > 0 && brain.state != RatState::Dead && brain.state != RatState::Hurt {
@@ -324,7 +346,10 @@ fn animate_rats(
     }
 }
 
-fn sync_rat_sprite_clip(assets: Res<RatAssets>, mut rats: Query<(&RatBrain, &mut Sprite), (With<Rat>, Changed<RatBrain>)>) {
+fn sync_rat_sprite_clip(
+    assets: Res<RatAssets>,
+    mut rats: Query<(&RatBrain, &mut Sprite), (With<Rat>, Changed<RatBrain>)>,
+) {
     if !assets.ready {
         return;
     }
@@ -384,8 +409,9 @@ pub(crate) fn spawn_rat(
                     index: 0,
                 },
             ),
-            Transform::from_translation(pos.extend(RAT_BASE_Z))
-                .with_scale(Vec3::splat(CELL_SIZE.x / RAT_FRAME_PX as f32 * RAT_WORLD_SCALE)),
+            Transform::from_translation(pos.extend(RAT_BASE_Z)).with_scale(Vec3::splat(
+                CELL_SIZE.x / RAT_FRAME_PX as f32 * RAT_WORLD_SCALE,
+            )),
         ))
         .id();
     commands.entity(map_root).add_child(rat);

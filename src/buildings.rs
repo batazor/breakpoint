@@ -32,9 +32,7 @@ use crate::{
         LocalPlayerId, SelectedActor, UiPointerBlocker, hud_parchment_padding,
     },
     inventory::{EquippedTool, ItemKind},
-    map::{
-        CELL_SIZE, HoveredCell, MapRootEntity, TileKind, TileMap, YSort, grass_cells,
-    },
+    map::{CELL_SIZE, HoveredCell, MapRootEntity, TileKind, TileMap, YSort, grass_cells},
     npc_ai::{NpcUtilityIntent, NpcUtilityIntentKind},
     npcs::{
         Npc, NpcBuildPower, NpcKind, NpcWorkFx, ResidentOf, ScheduleActivity, Sleep, WorkSchedule,

@@ -65,15 +65,7 @@ pub struct CropPanelTitle;
 pub struct CropPanelBody;
 
 #[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    EnumMessage,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Copy, Debug, PartialEq, Eq, Hash, EnumMessage, serde::Serialize, serde::Deserialize,
 )]
 pub enum CropKind {
     #[strum(message = "Carrot")]
@@ -94,7 +86,8 @@ pub enum CropKind {
 
 impl CropKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("CropKind message must be defined")
+        self.get_message()
+            .expect("CropKind message must be defined")
     }
 
     pub const fn base_tile_index(self) -> usize {

@@ -5,7 +5,11 @@ fn target_hp_ratio(hp: &Hp) -> f32 {
 }
 
 fn weakened_target_bonus(hp: &Hp, projected_damage: u32) -> f32 {
-    let execute_bonus = if hp.current <= projected_damage { 2.5 } else { 0.0 };
+    let execute_bonus = if hp.current <= projected_damage {
+        2.5
+    } else {
+        0.0
+    };
     let injured_bonus = (1.0 - target_hp_ratio(hp)) * 3.5;
     execute_bonus + injured_bonus
 }
@@ -634,7 +638,12 @@ pub(super) fn select_melee_attack_targets(
             let hunting_bird = matches!(animal_kind, AnimalKind::Bird)
                 && matches!(npc_kind, NpcKind::Archer)
                 && hunger.is_some_and(|hunger| hunger.food <= 72.0);
-            if !directly_hostile && !supports_ally && !hunting_food && !hunting_duck && !hunting_bird {
+            if !directly_hostile
+                && !supports_ally
+                && !hunting_food
+                && !hunting_duck
+                && !hunting_bird
+            {
                 continue;
             }
             let dist_sq = npc_pos.distance_squared(animal_pos);
@@ -844,7 +853,11 @@ pub(super) fn select_ranged_attack_targets(
             let hp_priority = (target_hp_ratio(hp) * 100.0).round() as u32;
             let score = (
                 2,
-                if hp.current <= attack.base_damage { 0 } else { 1 },
+                if hp.current <= attack.base_damage {
+                    0
+                } else {
+                    1
+                },
                 hp_priority,
                 match animal_kind {
                     AnimalKind::Sheep => 0,
@@ -856,7 +869,8 @@ pub(super) fn select_ranged_attack_targets(
                 },
                 dist_sq.round() as i32,
             );
-            if dist_sq <= attack.range * attack.range && best_score.map_or(true, |best| score < best)
+            if dist_sq <= attack.range * attack.range
+                && best_score.map_or(true, |best| score < best)
             {
                 best_score = Some(score);
                 best_target = Some(entity);
@@ -897,12 +911,17 @@ pub(super) fn select_ranged_attack_targets(
             };
             let score = (
                 priority,
-                if hp.current <= attack.base_damage { 0 } else { 1 },
+                if hp.current <= attack.base_damage {
+                    0
+                } else {
+                    1
+                },
                 hp_priority,
                 close_bonus,
                 dist_sq.round() as i32,
             );
-            if dist_sq <= attack.range * attack.range && best_score.map_or(true, |best| score < best)
+            if dist_sq <= attack.range * attack.range
+                && best_score.map_or(true, |best| score < best)
             {
                 best_score = Some(score);
                 best_target = Some(entity);
@@ -939,7 +958,11 @@ pub(super) fn select_ranged_attack_targets(
                 let hp_priority = (target_hp_ratio(hp) * 100.0).round() as u32;
                 let score = (
                     4,
-                    if hp.current <= attack.base_damage { 0 } else { 1 },
+                    if hp.current <= attack.base_damage {
+                        0
+                    } else {
+                        1
+                    },
                     hp_priority,
                     0,
                     dist_sq.round() as i32,

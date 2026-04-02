@@ -214,7 +214,10 @@ pub(crate) fn spawn_saved_tree(
             },
             WoodSource::new(WoodSourceKind::Tree, wood_left),
             TreeAnimation {
-                timer: Timer::from_seconds(1.0 / TREE_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+                timer: Timer::from_seconds(
+                    1.0 / TREE_ANIM_FPS_MIN.max(f32::EPSILON),
+                    TimerMode::Repeating,
+                ),
             },
             YSort { base_z: 1.7 },
             Transform::from_translation(translation),

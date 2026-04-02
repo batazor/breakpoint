@@ -91,7 +91,8 @@ pub struct ToolSpec {
 
 impl ItemKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("ItemKind message must be defined")
+        self.get_message()
+            .expect("ItemKind message must be defined")
     }
 
     pub const fn max_stack(self) -> u32 {
@@ -205,6 +206,11 @@ impl ItemStack {
 
     pub const fn trade_value(self) -> i32 {
         self.kind.trade_value() * self.amount as i32
+    }
+
+    /// Категория для экономики и спроса фракций ([`crate::economy::GoodsCategory`]).
+    pub const fn goods_category(self) -> crate::economy::GoodsCategory {
+        self.kind.goods_category()
     }
 }
 

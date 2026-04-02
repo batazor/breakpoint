@@ -381,7 +381,10 @@ pub fn sync_manual_move_order_marker(
     time: Res<Time>,
     selected_actor: Res<SelectedActor>,
     selected_q: Query<(&NpcNavTarget, Has<ManualMoveOrder>), With<Npc>>,
-    mut marker_q: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<ManualMoveOrderMarker>>,
+    mut marker_q: Query<
+        (&mut Transform, &mut Sprite, &mut Visibility),
+        With<ManualMoveOrderMarker>,
+    >,
 ) {
     let Ok((mut transform, mut sprite, mut visibility)) = marker_q.single_mut() else {
         return;

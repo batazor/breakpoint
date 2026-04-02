@@ -1,5 +1,7 @@
 use bevy::{prelude::*, time::Virtual};
 
+use crate::hud::GamePaused;
+
 const DEFAULT_DAY_LENGTH_SECS: f32 = 240.0;
 
 #[derive(Resource, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -49,7 +51,9 @@ impl GameClock {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Resource, Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum GameSpeedPreset {
     #[default]
     Normal,
@@ -75,7 +79,10 @@ impl GameSpeedPreset {
     }
 }
 
-pub fn advance_game_clock(time: Res<Time>, mut clock: ResMut<GameClock>) {
+pub fn advance_game_clock(time: Res<Time>, paused: Res<GamePaused>, mut clock: ResMut<GameClock>) {
+    if paused.0 {
+        return;
+    }
     clock.time_of_day_hours += time.delta_secs() * (24.0 / clock.day_length_secs.max(f32::EPSILON));
     while clock.time_of_day_hours >= 24.0 {
         clock.time_of_day_hours -= 24.0;
@@ -83,6 +90,14 @@ pub fn advance_game_clock(time: Res<Time>, mut clock: ResMut<GameClock>) {
     }
 }
 
-pub fn apply_game_speed(speed: Res<GameSpeedPreset>, mut virtual_time: ResMut<Time<Virtual>>) {
-    virtual_time.set_relative_speed(speed.multiplier());
+pub fn apply_game_speed(
+    speed: Res<GameSpeedPreset>,
+    paused: Res<GamePaused>,
+    mut virtual_time: ResMut<Time<Virtual>>,
+) {
+    if paused.0 {
+        virtual_time.set_relative_speed(0.0);
+    } else {
+        virtual_time.set_relative_speed(speed.multiplier());
+    }
 }

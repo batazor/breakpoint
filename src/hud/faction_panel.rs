@@ -80,8 +80,16 @@ pub fn update_faction_description(
     let key = description_cache_key_for_faction(PlayerId(local_player.0));
     if let Some(cached) = descriptions.cache.get(&key) {
         if !cached.text.is_empty() {
-            **text = cached.text.clone();
-            color.0 = HUD_TEXT_PARCHMENT_BODY;
+            **text = if cached.is_partial && descriptions.in_flight.contains(&key) {
+                format!("{}...", cached.text)
+            } else {
+                cached.text.clone()
+            };
+            color.0 = if cached.is_partial && descriptions.in_flight.contains(&key) {
+                HUD_TEXT_PARCHMENT_MUTED
+            } else {
+                HUD_TEXT_PARCHMENT_BODY
+            };
             return;
         }
         if let Some(err) = &cached.error {

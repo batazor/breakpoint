@@ -316,7 +316,10 @@ pub(crate) fn spawn_cat(
                 idle_timer: Timer::from_seconds(random_idle_secs(), TimerMode::Once),
                 perch_timer: Timer::from_seconds(random_perch_secs(), TimerMode::Once),
                 animation_timer: Timer::from_seconds(1.0 / 10.0, TimerMode::Repeating),
-                attack_cooldown: Timer::from_seconds(CAT_ATTACK_COOLDOWN_SECS, TimerMode::Repeating),
+                attack_cooldown: Timer::from_seconds(
+                    CAT_ATTACK_COOLDOWN_SECS,
+                    TimerMode::Repeating,
+                ),
                 attack_timer: Timer::from_seconds(CAT_ATTACK_ANIM_SECS, TimerMode::Once),
                 hurt_timer: Timer::from_seconds(CAT_HURT_ANIM_SECS, TimerMode::Once),
                 hunger: 82.0,
@@ -336,8 +339,9 @@ pub(crate) fn spawn_cat(
                     index: 0,
                 },
             ),
-            Transform::from_translation(pos.extend(CAT_BASE_Z))
-                .with_scale(Vec3::splat(CELL_SIZE.x / CAT_FRAME_WIDTH as f32 * CAT_WORLD_SCALE)),
+            Transform::from_translation(pos.extend(CAT_BASE_Z)).with_scale(Vec3::splat(
+                CELL_SIZE.x / CAT_FRAME_WIDTH as f32 * CAT_WORLD_SCALE,
+            )),
         ))
         .id();
     commands.entity(map_root).add_child(cat);
@@ -402,7 +406,16 @@ fn update_cat_ai(
 
 fn move_cats(
     time: Res<Time>,
-    mut cats: Query<(&MoveSpeed, &mut LookDirection, &mut Transform, &mut CatBrain, &mut Sprite), With<Cat>>,
+    mut cats: Query<
+        (
+            &MoveSpeed,
+            &mut LookDirection,
+            &mut Transform,
+            &mut CatBrain,
+            &mut Sprite,
+        ),
+        With<Cat>,
+    >,
 ) {
     for (move_speed, mut look, mut tf, mut brain, mut sprite) in &mut cats {
         brain.attack_cooldown.tick(time.delta());
@@ -426,7 +439,11 @@ fn move_cats(
                     1.0
                 };
             let step = speed * time.delta_secs();
-            let next = if step >= dist { brain.target } else { pos + dir * step };
+            let next = if step >= dist {
+                brain.target
+            } else {
+                pos + dir * step
+            };
             tf.translation.x = next.x;
             tf.translation.y = next.y;
             look.value = dir;
@@ -452,7 +469,8 @@ fn move_cats(
         } else {
             CAT_BASE_Z
         };
-        tf.translation.z += (target_z - tf.translation.z) * (time.delta_secs() * 5.5).clamp(0.0, 1.0);
+        tf.translation.z +=
+            (target_z - tf.translation.z) * (time.delta_secs() * 5.5).clamp(0.0, 1.0);
     }
 }
 
@@ -476,7 +494,12 @@ fn cats_steal_food(
             reset_cat_to_idle(&mut brain, tf.translation.truncate());
             continue;
         }
-        if tf.translation.truncate().distance(item_tf.translation.truncate()) > CAT_STEAL_RANGE {
+        if tf
+            .translation
+            .truncate()
+            .distance(item_tf.translation.truncate())
+            > CAT_STEAL_RANGE
+        {
             continue;
         }
 
@@ -516,7 +539,10 @@ fn animate_cats(time: Res<Time>, mut cats: Query<(&mut CatBrain, &mut Sprite), W
     }
 }
 
-fn sync_cat_sprite_clip(assets: Res<CatAssets>, mut cats: Query<(&CatBrain, &mut Sprite), (With<Cat>, Changed<CatBrain>)>) {
+fn sync_cat_sprite_clip(
+    assets: Res<CatAssets>,
+    mut cats: Query<(&CatBrain, &mut Sprite), (With<Cat>, Changed<CatBrain>)>,
+) {
     if !assets.ready {
         return;
     }
@@ -533,7 +559,9 @@ fn sync_cat_sprite_clip(assets: Res<CatAssets>, mut cats: Query<(&CatBrain, &mut
                 assets.running_jump_layout.clone(),
             ),
         };
-        let frame = brain.frame.min(cat_clip_frame_count(brain.clip).saturating_sub(1));
+        let frame = brain
+            .frame
+            .min(cat_clip_frame_count(brain.clip).saturating_sub(1));
         sprite.image = image;
         sprite.texture_atlas = Some(TextureAtlas {
             layout,
@@ -611,7 +639,14 @@ pub fn sync_feed_cat_orders(
 pub fn execute_feed_cat_orders(
     mut commands: Commands,
     mut npcs: Query<
-        (Entity, &Transform, &PlayerId, &mut Inventory, &mut Relations, &NpcFeedCatOrder),
+        (
+            Entity,
+            &Transform,
+            &PlayerId,
+            &mut Inventory,
+            &mut Relations,
+            &NpcFeedCatOrder,
+        ),
         (With<Npc>, Without<Cat>),
     >,
     mut cats: Query<(&Transform, &mut Hp, &mut Relations), (With<Cat>, Without<Npc>)>,
@@ -652,7 +687,11 @@ pub fn execute_feed_cat_orders(
         }
 
         cat_hp.current = (cat_hp.current + 3).min(cat_hp.max);
-        npc_relations.add_score_to_entity(order.target, CAT_FEED_RELATION_DELTA, RelationClass::Animal);
+        npc_relations.add_score_to_entity(
+            order.target,
+            CAT_FEED_RELATION_DELTA,
+            RelationClass::Animal,
+        );
         cat_relations.add_score_to_entity(npc_entity, CAT_FEED_RELATION_DELTA, RelationClass::Npc);
         commands
             .entity(npc_entity)
@@ -724,7 +763,10 @@ fn resume_cat_activity(brain: &mut CatBrain, pos: Vec2) {
         set_cat_pose(brain, CatState::ChaseFood, CatClip::Run);
         return;
     }
-    if matches!(brain.state, CatState::JumpToPerch | CatState::ReturnToGround) {
+    if matches!(
+        brain.state,
+        CatState::JumpToPerch | CatState::ReturnToGround
+    ) {
         return;
     }
     reset_cat_to_idle(brain, pos);
@@ -852,11 +894,7 @@ fn try_start_perch(
     true
 }
 
-fn start_random_wander_or_idle(
-    brain: &mut CatBrain,
-    pos: Vec2,
-    candidates: &WorldSeedCandidates,
-) {
+fn start_random_wander_or_idle(brain: &mut CatBrain, pos: Vec2, candidates: &WorldSeedCandidates) {
     if let Some(target) = random_ground_target(pos, candidates) {
         set_cat_pose(brain, CatState::Wander, CatClip::Walk);
         brain.target = target;
@@ -865,7 +903,10 @@ fn start_random_wander_or_idle(
     }
 }
 
-fn pick_cat_spawn_cell(candidates: &WorldSeedCandidates, last_spawn: Option<IVec2>) -> Option<IVec2> {
+fn pick_cat_spawn_cell(
+    candidates: &WorldSeedCandidates,
+    last_spawn: Option<IVec2>,
+) -> Option<IVec2> {
     let cells = &candidates.sheep_cells;
     if cells.is_empty() {
         return None;

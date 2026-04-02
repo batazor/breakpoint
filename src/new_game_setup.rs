@@ -1,6 +1,11 @@
 //! Экран после «New Game»: выбор фракции и базовые параметры генератора мира.
 
-use bevy::{prelude::*, ui::UiSystems};
+use bevy::{
+    input::ButtonState,
+    input::mouse::{MouseScrollUnit, MouseWheel},
+    prelude::*,
+    ui::{ComputedNode, OverflowAxis, UiSystems},
+};
 use bevy_kira_audio::prelude::{Audio, AudioControl};
 use bevy_vello::prelude::{VelloLottie2d, VelloView};
 use rand::Rng;
@@ -11,6 +16,7 @@ use crate::{
     hud::UiPointerBlocker,
     hud::style::section_title,
     map_procgen::MapGenConfig,
+    match_setup::{MAX_FACTION_DISPLAY_NAME_LEN, resolved_faction_name_from_menu},
     start_menu::StartMenuState,
     ui_assets::UiAssets,
     ui_audio::UiAudioAssets,
@@ -59,14 +65,20 @@ pub struct NewGameSetupPlugin;
 impl Plugin for NewGameSetupPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GeneratorModalState>()
-            .add_systems(
-            OnEnter(AppState::NewGameSetup),
-            setup_new_game_screen,
-            )
+            .init_resource::<FactionNameFieldFocus>()
+            .add_systems(OnEnter(AppState::NewGameSetup), setup_new_game_screen)
             .add_systems(OnExit(AppState::NewGameSetup), cleanup_new_game_screen)
             .add_systems(
                 Update,
                 (
+                    scroll_new_game_setup_panel,
+                    blur_faction_name_on_selection_change,
+                    faction_name_field_click,
+                    blur_faction_name_on_faction_card_press,
+                    blur_faction_name_when_generator_open,
+                    sync_faction_name_field_text,
+                    sync_faction_name_field_border,
+                    faction_name_field_keyboard,
                     handle_new_game_nav_buttons,
                     close_new_game_on_escape,
                     handle_generator_modal_dimmer,
@@ -92,6 +104,9 @@ struct GeneratorModalState {
     open: bool,
 }
 
+#[derive(Resource, Default)]
+struct FactionNameFieldFocus(pub bool);
+
 #[derive(Component)]
 struct NewGameSetupRoot;
 
@@ -100,6 +115,15 @@ struct NewGameSetupCamera;
 
 #[derive(Component)]
 struct NewGameSetupCat;
+
+#[derive(Component)]
+struct NewGameSetupScrollArea;
+
+#[derive(Component)]
+struct FactionNameFieldRoot;
+
+#[derive(Component)]
+struct FactionNameFieldText;
 
 #[derive(Component)]
 struct SetupFactionCard {
@@ -144,7 +168,9 @@ fn setup_new_game_screen(
     mut generator_modal: ResMut<GeneratorModalState>,
 ) {
     menu.open_diplomacy_on_start = false;
+    menu.faction_name_overrides = std::array::from_fn(|_| String::new());
     generator_modal.open = false;
+    commands.insert_resource(FactionNameFieldFocus(false));
 
     commands.spawn((Camera2d, NewGameSetupCamera, VelloView));
     commands.spawn((
@@ -170,24 +196,39 @@ fn setup_new_game_screen(
         ))
         .with_children(|root| {
             root.spawn((
+                Name::new("NewGameSetupPanelFrame"),
                 Node {
                     width: Val::Percent(100.0),
                     max_width: Val::Px(640.0),
+                    height: Val::Percent(90.0),
                     max_height: Val::Percent(90.0),
                     min_height: Val::Px(0.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(16.0),
-                    padding: UiRect::all(Val::Px(26.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
-                BackgroundColor(PANEL),
-                BorderColor::all(PANEL_BORDER),
-                ScrollPosition::default(),
-                Interaction::default(),
             ))
-            .with_children(|panel| {
+            .with_children(|frame| {
+                frame
+                    .spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_grow: 1.0,
+                            flex_shrink: 1.0,
+                            min_height: Val::Px(0.0),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(16.0),
+                            padding: UiRect::all(Val::Px(26.0)),
+                            border: UiRect::all(Val::Px(2.0)),
+                            overflow: Overflow::scroll_y(),
+                            ..default()
+                        },
+                        BackgroundColor(PANEL),
+                        BorderColor::all(PANEL_BORDER),
+                        ScrollPosition::default(),
+                        Interaction::default(),
+                        NewGameSetupScrollArea,
+                    ))
+                    .with_children(|panel| {
                 panel.spawn((
                     Text::new("New game"),
                     TextFont {
@@ -207,6 +248,44 @@ fn setup_new_game_screen(
                     TextColor(TEXT_MUTED),
                 ));
                 panel.spawn(section_title(&ui, "Faction", ACCENT_SECTION));
+                panel.spawn((
+                    Text::new("Faction name (optional, selected slot)"),
+                    TextFont {
+                        font: ui.font.clone(),
+                        font_size: 15.0,
+                        ..default()
+                    },
+                    TextColor(TEXT_MUTED),
+                ));
+                panel
+                    .spawn((
+                        FactionNameFieldRoot,
+                        Button,
+                        Node {
+                            width: Val::Percent(100.0),
+                            min_height: Val::Px(42.0),
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                            justify_content: JustifyContent::FlexStart,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.12, 0.14, 0.16, 0.95)),
+                        BorderColor::all(Color::srgba(0.84, 0.73, 0.42, 0.35)),
+                        Interaction::default(),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((
+                            FactionNameFieldText,
+                            Text::new(""),
+                            TextFont {
+                                font: ui.font.clone(),
+                                font_size: 18.0,
+                                ..default()
+                            },
+                            TextColor(TEXT_BODY),
+                        ));
+                    });
                 for profile in MENU_FACTIONS {
                     panel.spawn(faction_card_bundle(&ui, profile));
                 }
@@ -224,6 +303,7 @@ fn setup_new_game_screen(
                     row.spawn(nav_row_flex(&ui, SetupNav::BackToMenu, "Back"));
                     row.spawn(nav_row_flex(&ui, SetupNav::StartSkirmish, "New game"));
                 });
+                    });
             });
 
             // Generator modal overlay (hidden by default)
@@ -360,11 +440,7 @@ fn faction_card_bundle(ui: &UiAssets, profile: MenuFactionProfile) -> impl Bundl
         BorderColor::all(faction_accent(profile.kind)),
         children![
             (
-                Text::new(format!(
-                    "{} [{}]",
-                    profile.name,
-                    profile.kind.label()
-                )),
+                Text::new(format!("{} [{}]", profile.name, profile.kind.label())),
                 TextFont {
                     font: ui.font.clone(),
                     font_size: 22.0,
@@ -463,11 +539,195 @@ fn relation_summary(player_id: PlayerId, selected: bool) -> String {
         };
         lines.push(format!("vs {}: {relation}", profile.name));
     }
-    format!(
-        "{}\nPlay as this faction{}",
-        lines.join("\n"),
-        selected_suffix
-    )
+    let mut body = lines.join("\n");
+    if player_id == PlayerId(0) {
+        body.push_str("\n1 settler · bonus stockpile · no starting buildings");
+    }
+    format!("{body}\nPlay as this faction{selected_suffix}")
+}
+
+fn default_faction_name_for_slot(idx: usize) -> &'static str {
+    MENU_FACTIONS.get(idx).map(|p| p.name).unwrap_or("Faction")
+}
+
+fn trim_faction_name_overrides(menu: &mut StartMenuState) {
+    for s in &mut menu.faction_name_overrides {
+        *s = s.trim().to_string();
+    }
+}
+
+fn blur_faction_name_on_selection_change(
+    menu: Res<StartMenuState>,
+    mut last: Local<Option<PlayerId>>,
+    mut focus: ResMut<FactionNameFieldFocus>,
+) {
+    match *last {
+        None => *last = Some(menu.selected_player),
+        Some(p) if p != menu.selected_player => {
+            focus.0 = false;
+            *last = Some(menu.selected_player);
+        }
+        _ => {}
+    }
+}
+
+fn faction_name_field_click(
+    mut menu: ResMut<StartMenuState>,
+    mut focus: ResMut<FactionNameFieldFocus>,
+    interactions: Query<&Interaction, (With<FactionNameFieldRoot>, Changed<Interaction>)>,
+) {
+    for interaction in &interactions {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let idx = menu.selected_player.0 as usize;
+        if let Some(slot) = menu.faction_name_overrides.get_mut(idx) {
+            if slot.trim().is_empty() {
+                *slot = default_faction_name_for_slot(idx).to_string();
+            }
+        }
+        focus.0 = true;
+    }
+}
+
+fn blur_faction_name_on_faction_card_press(
+    mut focus: ResMut<FactionNameFieldFocus>,
+    interactions: Query<&Interaction, (With<SetupFactionCard>, Changed<Interaction>)>,
+) {
+    for interaction in &interactions {
+        if *interaction == Interaction::Pressed {
+            focus.0 = false;
+        }
+    }
+}
+
+fn blur_faction_name_when_generator_open(
+    generator_modal: Res<GeneratorModalState>,
+    mut focus: ResMut<FactionNameFieldFocus>,
+) {
+    if generator_modal.is_changed() && generator_modal.open {
+        focus.0 = false;
+    }
+}
+
+fn sync_faction_name_field_text(
+    menu: Res<StartMenuState>,
+    focus: Res<FactionNameFieldFocus>,
+    mut text_q: Query<&mut Text, With<FactionNameFieldText>>,
+) {
+    if focus.0 {
+        return;
+    }
+    let idx = menu.selected_player.0 as usize;
+    let display = resolved_faction_name_from_menu(
+        &menu,
+        default_faction_name_for_slot(idx),
+        menu.selected_player,
+    );
+    if let Ok(mut text) = text_q.single_mut() {
+        if **text != display {
+            **text = display;
+        }
+    }
+}
+
+fn sync_faction_name_field_border(
+    focus: Res<FactionNameFieldFocus>,
+    mut q: Query<&mut BorderColor, With<FactionNameFieldRoot>>,
+) {
+    let border = if focus.0 {
+        Color::srgb(0.94, 0.80, 0.35)
+    } else {
+        Color::srgba(0.84, 0.73, 0.42, 0.35)
+    };
+    for mut b in &mut q {
+        *b = BorderColor::all(border);
+    }
+}
+
+fn faction_name_field_keyboard(
+    mut menu: ResMut<StartMenuState>,
+    mut focus: ResMut<FactionNameFieldFocus>,
+    generator_modal: Res<GeneratorModalState>,
+    mut reader: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    mut text_q: Query<&mut Text, With<FactionNameFieldText>>,
+) {
+    if !focus.0 || generator_modal.open {
+        return;
+    }
+    let idx = menu.selected_player.0 as usize;
+    let Some(slot) = menu.faction_name_overrides.get_mut(idx) else {
+        return;
+    };
+
+    for ev in reader.read() {
+        if ev.state != ButtonState::Pressed {
+            continue;
+        }
+        if ev.repeat && ev.key_code != KeyCode::Backspace {
+            continue;
+        }
+        if ev.key_code == KeyCode::Escape {
+            focus.0 = false;
+            continue;
+        }
+        if ev.key_code == KeyCode::Backspace {
+            slot.pop();
+        } else if let Some(t) = ev.text.clone() {
+            for ch in t.chars() {
+                if ch.is_control() {
+                    continue;
+                }
+                if slot.chars().count() >= MAX_FACTION_DISPLAY_NAME_LEN {
+                    break;
+                }
+                slot.push(ch);
+            }
+        }
+    }
+
+    let display = slot.clone();
+    if let Ok(mut text) = text_q.single_mut() {
+        **text = display;
+    }
+}
+
+fn scroll_new_game_setup_panel(
+    mut mouse_wheel: MessageReader<MouseWheel>,
+    generator_modal: Res<GeneratorModalState>,
+    mut q: Query<
+        (&Interaction, &Node, &ComputedNode, &mut ScrollPosition),
+        With<NewGameSetupScrollArea>,
+    >,
+) {
+    if generator_modal.open {
+        return;
+    }
+
+    let mut delta = Vec2::ZERO;
+    for wheel in mouse_wheel.read() {
+        let mut event_delta = -Vec2::new(wheel.x, wheel.y);
+        if wheel.unit == MouseScrollUnit::Line {
+            event_delta *= 24.0;
+        }
+        delta += event_delta;
+    }
+
+    if delta == Vec2::ZERO {
+        return;
+    }
+
+    for (interaction, node, computed, mut scroll) in &mut q {
+        if !matches!(*interaction, Interaction::Hovered | Interaction::Pressed) {
+            continue;
+        }
+        let max_offset =
+            (computed.content_size() - computed.size()) * computed.inverse_scale_factor();
+        if node.overflow.y == OverflowAxis::Scroll && max_offset.y > 0.0 {
+            scroll.y = (scroll.y + delta.y).clamp(0.0, max_offset.y);
+            break;
+        }
+    }
 }
 
 fn handle_new_game_nav_buttons(
@@ -476,10 +736,7 @@ fn handle_new_game_nav_buttons(
     mut menu: ResMut<StartMenuState>,
     mut map_gen: ResMut<MapGenConfig>,
     mut generator_modal: ResMut<GeneratorModalState>,
-    buttons: Query<
-        (&Interaction, &SetupNav),
-        (With<Button>, Changed<Interaction>),
-    >,
+    buttons: Query<(&Interaction, &SetupNav), (With<Button>, Changed<Interaction>)>,
 ) {
     for (interaction, nav) in &buttons {
         if *interaction != Interaction::Pressed {
@@ -487,6 +744,7 @@ fn handle_new_game_nav_buttons(
         }
         match *nav {
             SetupNav::StartSkirmish => {
+                trim_faction_name_overrides(&mut menu);
                 menu.open_diplomacy_on_start = true;
                 commands.insert_resource(crate::save_game::PendingSavePayload(None));
                 commands.insert_resource(crate::save_game::PlayingFromSave(false));
@@ -508,8 +766,8 @@ fn handle_new_game_nav_buttons(
                 map_gen.seed = None;
             }
             SetupNav::MoreWater => {
-                map_gen.water_region_count = (map_gen.water_region_count + WATER_REGION_STEP)
-                    .min(WATER_REGION_MAX);
+                map_gen.water_region_count =
+                    (map_gen.water_region_count + WATER_REGION_STEP).min(WATER_REGION_MAX);
             }
             SetupNav::LessWater => {
                 map_gen.water_region_count = map_gen
@@ -628,7 +886,9 @@ fn sync_setup_world_labels(
 ) {
     let seed_line = match map_gen.seed {
         None => "Random — a new layout each time you generate (current default).".to_string(),
-        Some(s) => format!("Fixed seed: {s:#018x} (same frontier when you restart with this seed)."),
+        Some(s) => {
+            format!("Fixed seed: {s:#018x} (same frontier when you restart with this seed).")
+        }
     };
     for mut t in &mut labels.p0() {
         **t = seed_line.clone();

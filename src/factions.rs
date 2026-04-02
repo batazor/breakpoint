@@ -10,15 +10,7 @@ use crate::{
 };
 
 #[derive(
-    Component,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Debug,
-    serde::Serialize,
-    serde::Deserialize,
+    Component, Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
 )]
 pub struct PlayerId(pub u32);
 
@@ -32,15 +24,7 @@ pub struct Faction {
 }
 
 #[derive(
-    Component,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    EnumMessage,
-    serde::Serialize,
-    serde::Deserialize,
+    Component, Clone, Copy, Debug, PartialEq, Eq, EnumMessage, serde::Serialize, serde::Deserialize,
 )]
 pub enum FactionKind {
     #[strum(message = "Human")]
@@ -51,7 +35,8 @@ pub enum FactionKind {
 
 impl FactionKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("FactionKind message must be defined")
+        self.get_message()
+            .expect("FactionKind message must be defined")
     }
 }
 
@@ -108,7 +93,10 @@ pub(crate) fn generated_faction_diplomacy(
         if other_id == self_id {
             continue;
         }
-        scores.insert(other_id, generated_faction_relation_score(self_id, other_id, balance));
+        scores.insert(
+            other_id,
+            generated_faction_relation_score(self_id, other_id, balance),
+        );
     }
     scores
 }

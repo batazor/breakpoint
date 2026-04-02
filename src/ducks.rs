@@ -209,7 +209,10 @@ pub(crate) fn spawn_saved_duck(
                 frame: rng.random_range(0..DUCK_FRAMES),
             },
             DuckAnimation {
-                timer: Timer::from_seconds(1.0 / DUCK_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+                timer: Timer::from_seconds(
+                    1.0 / DUCK_ANIM_FPS_MIN.max(f32::EPSILON),
+                    TimerMode::Repeating,
+                ),
             },
             DuckPeck {
                 damage: balance.duck.peck_damage,

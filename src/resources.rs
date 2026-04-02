@@ -6,13 +6,13 @@ use game_types::{GameBalance, RelationClass, Relations, TamedBy};
 use crate::buildings::{
     Building, BuildingLevel, castle_storage_capacity, highest_castle_level_for_owner,
 };
-use crate::{animals::Animal, npcs::Npc};
 pub use crate::factions::{
     Faction, FactionDiplomacy, FactionDiplomacyStatus, FactionKind, FactionPower, Player, PlayerId,
     effective_ai_relation_score_between, effective_ai_status_between,
     faction_raid_aggression_between, generated_faction_relation_score, refresh_faction_power,
 };
 pub use crate::match_setup::{MatchSetup, setup_faction_starts, setup_players};
+use crate::{animals::Animal, npcs::Npc};
 
 pub(crate) fn queue_despawn_if_exists(commands: &mut Commands, entity: Entity) {
     commands.queue(move |world: &mut World| {
@@ -23,15 +23,7 @@ pub(crate) fn queue_despawn_if_exists(commands: &mut Commands, entity: Entity) {
 }
 
 /// Запасы: еда, древесина («дерево»), камень, золото.
-#[derive(
-    Component,
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Stockpile {
     pub food: u32,
     pub wood: u32,

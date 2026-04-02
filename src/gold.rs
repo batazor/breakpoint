@@ -320,7 +320,10 @@ pub(crate) fn spawn_saved_gold(
             Name::new("Gold Saved"),
             GoldNode { variant, frame },
             GoldAnimation {
-                timer: Timer::from_seconds(1.0 / GOLD_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+                timer: Timer::from_seconds(
+                    1.0 / GOLD_ANIM_FPS_MIN.max(f32::EPSILON),
+                    TimerMode::Repeating,
+                ),
             },
             GoldSource::new(GoldSourceKind::GoldStone, gold_left),
             YSort { base_z: 1.68 },

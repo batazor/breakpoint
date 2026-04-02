@@ -3,6 +3,10 @@ use game_types::Relations;
 
 use super::*;
 use crate::{
+    economy::{
+        ActiveMarketConditions, MerchantTradeSpread, stack_player_purchase_total,
+        stack_player_sale_total,
+    },
     inventory::{Inventory, ItemStack},
     npcs::{MapCell, Npc},
     ui_assets::UiAssets,
@@ -40,8 +44,9 @@ pub fn open_trade_modal_on_actor_click(
         return;
     };
 
-    let Some((right_actor, _, right_owner, right_inventory)) =
-        npcs.iter().find(|(entity, npc_cell, _, _)| *entity != left_actor && npc_cell.0 == cell)
+    let Some((right_actor, _, right_owner, right_inventory)) = npcs
+        .iter()
+        .find(|(entity, npc_cell, _, _)| *entity != left_actor && npc_cell.0 == cell)
     else {
         return;
     };
@@ -74,6 +79,8 @@ pub fn open_trade_modal_on_actor_click(
 
 pub fn sync_trade_modal(
     modal: Res<TradeModalState>,
+    spread: Res<MerchantTradeSpread>,
+    market: Res<ActiveMarketConditions>,
     names: Query<&Name>,
     mut root_q: Query<&mut Visibility, (With<TradeModalRoot>, Without<TradeDragPreview>)>,
     mut title_q: Query<
@@ -158,15 +165,48 @@ pub fn sync_trade_modal(
     if let Ok((mut status, mut status_color)) = status_q.single_mut() {
         let left_value = slots_trade_value(&modal.left_offer_slots);
         let right_value = slots_trade_value(&modal.right_offer_slots);
+        let left_buy = slots_purchase_total(&modal.left_offer_slots, &spread, &market);
+        let right_buy = slots_purchase_total(&modal.right_offer_slots, &spread, &market);
+        let left_sell = slots_sale_total(&modal.left_offer_slots, &spread, &market);
+        let right_sell = slots_sale_total(&modal.right_offer_slots, &spread, &market);
+        let shocks = if market.events.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Market shocks: {}\n",
+                market
+                    .events
+                    .iter()
+                    .map(|e| e.label)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         let balance_text = match modal.mode {
-            TradeMode::Exchange => "Free exchange within one faction.".to_string(),
+            TradeMode::Exchange => format!(
+                "{}Free exchange within one faction.",
+                shocks
+            ),
             TradeMode::Trade if terms.delta > 0 => format!(
-                "Deal balance: {:+}  |  left {} vs right {}  |  relation boost +{}",
-                terms.delta, left_value, right_value, terms.relation_bonus
+                "{shocks}Deal balance: {:+} base  |  left {} vs right {}  |  merchant: buy {:.1}/{:.1}  sell {:.1}/{:.1}  |  relation +{}",
+                terms.delta,
+                left_value,
+                right_value,
+                left_buy,
+                right_buy,
+                left_sell,
+                right_sell,
+                terms.relation_bonus
             ),
             TradeMode::Trade => format!(
-                "Deal balance: {:+}  |  left {} vs right {}",
-                terms.delta, left_value, right_value
+                "{shocks}Deal balance: {:+} base  |  left {} vs right {}  |  merchant buy {:.1}/{:.1}  sell {:.1}/{:.1}",
+                terms.delta,
+                left_value,
+                right_value,
+                left_buy,
+                right_buy,
+                left_sell,
+                right_sell
             ),
         };
         status_color.0 = if !terms.allowed {
@@ -204,7 +244,16 @@ pub fn sync_trade_modal(
         };
 
         let label = stack
-            .map(|stack| format!("{}\nx{}  |  v{}", stack.kind.label(), stack.amount, stack.trade_value()))
+            .map(|stack| {
+                format!(
+                    "{}\nx{}  |  v{}  buy {:.1}  sell {:.1}",
+                    stack.kind.label(),
+                    stack.amount,
+                    stack.trade_value(),
+                    stack_player_purchase_total(stack, &spread, &market),
+                    stack_player_sale_total(stack, &spread, &market)
+                )
+            })
             .unwrap_or_else(|| "Empty".to_string());
         for child in children.iter() {
             if let Ok(mut text) = slot_text_q.get_mut(child) {
@@ -221,10 +270,12 @@ pub fn sync_trade_modal(
         };
         if let Some(dragged) = modal.dragged {
             let label = format!(
-                "{} x{}  |  v{}",
+                "{} x{}  |  v{}  buy {:.1}  sell {:.1}",
                 dragged.stack.kind.label(),
                 dragged.stack.amount,
-                dragged.stack.trade_value()
+                dragged.stack.trade_value(),
+                stack_player_purchase_total(dragged.stack, &spread, &market),
+                stack_player_sale_total(dragged.stack, &spread, &market)
             );
             for child in children.iter() {
                 if let Ok(mut text) = drag_preview_text_q.get_mut(child) {
@@ -316,7 +367,9 @@ pub fn release_trade_drag(
 
     let target = buttons
         .iter()
-        .find(|(interaction, _)| matches!(**interaction, Interaction::Hovered | Interaction::Pressed))
+        .find(|(interaction, _)| {
+            matches!(**interaction, Interaction::Hovered | Interaction::Pressed)
+        })
         .map(|(_, button)| *button);
 
     if let Some(target) = target {
@@ -415,15 +468,24 @@ pub fn handle_trade_modal_buttons(
         return;
     }
 
-    if let Ok([mut left_live, mut right_live]) = inventories.get_many_mut([left_actor, right_actor]) {
+    if let Ok([mut left_live, mut right_live]) = inventories.get_many_mut([left_actor, right_actor])
+    {
         *left_live = left_final;
         *right_live = right_final;
         if terms.relation_bonus > 0 {
-            if let Ok([mut left_rel, mut right_rel]) = relations_q.get_many_mut([left_actor, right_actor]) {
-                let next_left =
-                    left_rel.add_score_to_entity(right_actor, terms.relation_bonus, game_types::RelationClass::Npc);
-                let _next_right =
-                    right_rel.add_score_to_entity(left_actor, terms.relation_bonus, game_types::RelationClass::Npc);
+            if let Ok([mut left_rel, mut right_rel]) =
+                relations_q.get_many_mut([left_actor, right_actor])
+            {
+                let next_left = left_rel.add_score_to_entity(
+                    right_actor,
+                    terms.relation_bonus,
+                    game_types::RelationClass::Npc,
+                );
+                let _next_right = right_rel.add_score_to_entity(
+                    left_actor,
+                    terms.relation_bonus,
+                    game_types::RelationClass::Npc,
+                );
                 let _ = next_left;
             }
         }
@@ -435,7 +497,13 @@ pub fn handle_trade_modal_buttons(
 
 fn inventory_to_slots(inventory: &Inventory) -> Vec<Option<ItemStack>> {
     let mut slots = vec![None; inventory.max_slots];
-    for (index, stack) in inventory.stacks.iter().copied().enumerate().take(inventory.max_slots) {
+    for (index, stack) in inventory
+        .stacks
+        .iter()
+        .copied()
+        .enumerate()
+        .take(inventory.max_slots)
+    {
         slots[index] = Some(stack);
     }
     slots
@@ -446,7 +514,35 @@ fn collect_slots(slots: &[Option<ItemStack>]) -> Vec<ItemStack> {
 }
 
 fn slots_trade_value(slots: &[Option<ItemStack>]) -> i32 {
-    slots.iter().flatten().map(|stack| stack.trade_value()).sum()
+    slots
+        .iter()
+        .flatten()
+        .map(|stack| stack.trade_value())
+        .sum()
+}
+
+fn slots_purchase_total(
+    slots: &[Option<ItemStack>],
+    spread: &MerchantTradeSpread,
+    market: &ActiveMarketConditions,
+) -> f32 {
+    slots
+        .iter()
+        .flatten()
+        .map(|stack| stack_player_purchase_total(*stack, spread, market))
+        .sum()
+}
+
+fn slots_sale_total(
+    slots: &[Option<ItemStack>],
+    spread: &MerchantTradeSpread,
+    market: &ActiveMarketConditions,
+) -> f32 {
+    slots
+        .iter()
+        .flatten()
+        .map(|stack| stack_player_sale_total(*stack, spread, market))
+        .sum()
 }
 
 fn slot_stack(modal: &TradeModalState, button: TradeSlotButton) -> Option<ItemStack> {
@@ -470,9 +566,13 @@ fn restore_dragged_stack(modal: &mut TradeModalState, dragged: TradeDraggedStack
     }
 }
 
-fn place_or_swap_stack(modal: &mut TradeModalState, target: TradeSlotButton, dragged: TradeDraggedStack) {
-    let Some(target_slot) = slot_vec_mut(modal, target.side, target.area)
-        .and_then(|slots| slots.get_mut(target.index))
+fn place_or_swap_stack(
+    modal: &mut TradeModalState,
+    target: TradeSlotButton,
+    dragged: TradeDraggedStack,
+) {
+    let Some(target_slot) =
+        slot_vec_mut(modal, target.side, target.area).and_then(|slots| slots.get_mut(target.index))
     else {
         restore_dragged_stack(modal, dragged);
         return;
@@ -525,7 +625,8 @@ fn slot_vec_mut(
 }
 
 fn evaluate_trade_terms(modal: &TradeModalState) -> TradeTerms {
-    let delta = slots_trade_value(&modal.left_offer_slots) - slots_trade_value(&modal.right_offer_slots);
+    let delta =
+        slots_trade_value(&modal.left_offer_slots) - slots_trade_value(&modal.right_offer_slots);
     match modal.mode {
         TradeMode::Exchange => TradeTerms {
             delta,

@@ -42,22 +42,10 @@ impl Plugin for CursorThemePlugin {
 
 fn setup_cursor_theme(mut commands: Commands, asset_server: Res<AssetServer>) {
     let theme = CursorTheme {
-        default: (
-            asset_server.load("cursors/kenney/pointer_a.png"),
-            (10, 8),
-        ),
-        hover: (
-            asset_server.load("cursors/kenney/hand_point.png"),
-            (6, 4),
-        ),
-        pressed: (
-            asset_server.load("cursors/kenney/hand_closed.png"),
-            (8, 6),
-        ),
-        move_order: (
-            asset_server.load("cursors/kenney/boot.png"),
-            (12, 24),
-        ),
+        default: (asset_server.load("cursors/kenney/pointer_a.png"), (10, 8)),
+        hover: (asset_server.load("cursors/kenney/hand_point.png"), (6, 4)),
+        pressed: (asset_server.load("cursors/kenney/hand_closed.png"), (8, 6)),
+        move_order: (asset_server.load("cursors/kenney/boot.png"), (12, 24)),
     };
 
     commands.insert_resource(theme);

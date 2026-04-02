@@ -40,15 +40,7 @@ pub struct RequestConstructionSite {
 }
 
 #[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    EnumMessage,
-    EnumIter,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Copy, Debug, PartialEq, Eq, EnumMessage, EnumIter, serde::Serialize, serde::Deserialize,
 )]
 pub enum BuildingKind {
     #[strum(message = "Archery")]
@@ -77,7 +69,8 @@ pub enum BuildingKind {
 
 impl BuildingKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("BuildingKind message must be defined")
+        self.get_message()
+            .expect("BuildingKind message must be defined")
     }
 }
 

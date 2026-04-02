@@ -1,22 +1,20 @@
-use bevy::prelude::*;
-use bevy_kira_audio::prelude::{Audio, AudioChannel, AudioControl};
+use bevy::{prelude::*, window::SystemCursorIcon};
+use bevy_kira_audio::prelude::{Audio, AudioControl};
+use bevy_lunex::prelude::*;
 use bevy_vello::prelude::{VelloLottie2d, VelloView};
-use game_types::GameBalance;
 
 use crate::{
-    asset_loading::{merge_loaded_asset_resources, AppState},
-    game_audio::MusicChannel,
-    hud::style::section_title,
+    asset_loading::AppState,
+    hud::{LunexTsButtonHover, LunexUiDisabled},
     ui_assets::UiAssets,
-    ui_audio::UiAudioAssets,
+    ui_audio::{
+        lunex_ts_pointer_click_sound, lunex_ts_pointer_out, lunex_ts_pointer_over, UiAudioAssets,
+    },
 };
 
 const PANEL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
 const PANEL_BORDER: Color = Color::srgb(0.78, 0.62, 0.24);
 const ROW_BG: Color = Color::srgba(0.20, 0.22, 0.24, 0.55);
-const ROW_BG_HOVER: Color = Color::srgba(0.30, 0.33, 0.38, 0.78);
-const ROW_BORDER: Color = Color::srgba(0.78, 0.62, 0.24, 0.35);
-const ROW_BORDER_HOVER: Color = Color::srgba(0.94, 0.80, 0.35, 0.65);
 const TEXT_TITLE: Color = Color::srgb(0.96, 0.91, 0.77);
 const TEXT_BODY: Color = Color::srgb(0.83, 0.78, 0.67);
 const TEXT_MUTED: Color = Color::srgb(0.61, 0.59, 0.53);
@@ -30,26 +28,30 @@ pub struct SettingsMenuPlugin;
 
 impl Plugin for SettingsMenuPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnEnter(AppState::Settings),
-            setup_settings_menu.after(merge_loaded_asset_resources),
-        )
-        .add_systems(OnExit(AppState::Settings), cleanup_settings_menu)
-        .add_systems(
-            Update,
-            (handle_settings_buttons, close_settings_on_escape).run_if(in_state(AppState::Settings)),
-        )
-        .add_systems(
-            PostUpdate,
-            (
-                sync_settings_volume_labels,
-                sync_settings_row_hover,
-                sync_back_button_hover,
+        app.add_message::<SettingsMenuClick>()
+            .add_systems(OnEnter(AppState::Settings), setup_settings_menu)
+            .add_systems(OnExit(AppState::Settings), cleanup_settings_menu)
+            .add_systems(
+                Update,
+                (process_settings_clicks, close_settings_on_escape)
+                    .run_if(in_state(AppState::Settings)),
             )
-                .chain()
-                .run_if(in_state(AppState::Settings)),
-        );
+            .add_systems(
+                PostUpdate,
+                (sync_settings_volume_labels, sync_settings_buttons)
+                    .chain()
+                    .run_if(in_state(AppState::Settings)),
+            );
     }
+}
+
+#[derive(Message, Clone, Copy)]
+struct SettingsMenuClick(pub SettingsUiAction);
+
+#[derive(Clone, Copy)]
+enum SettingsUiAction {
+    Back,
+    Nudge { kind: VolumeKind, delta_db: f32 },
 }
 
 #[derive(Component)]
@@ -61,10 +63,11 @@ struct SettingsCamera;
 #[derive(Component)]
 struct SettingsCat;
 
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum SettingsAction {
-    Back,
-}
+#[derive(Component)]
+struct SettingsButtonLabel;
+
+#[derive(Component)]
+struct SettingsVolumeValue(VolumeKind);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum VolumeKind {
@@ -73,29 +76,18 @@ enum VolumeKind {
 }
 
 #[derive(Component)]
-struct VolumeDisplay(VolumeKind);
-
-#[derive(Component, Clone, Copy)]
-struct VolumeNudge {
-    kind: VolumeKind,
-    delta_db: f32,
+struct SettingsButton {
+    #[allow(dead_code)]
+    action: SettingsUiAction,
 }
-
-#[derive(Component)]
-struct HoverRow;
-
-#[derive(Component)]
-struct BackButton;
-
-#[derive(Component)]
-struct BackButtonLabel;
 
 fn setup_settings_menu(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     ui: Res<UiAssets>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    commands.spawn((Camera2d, SettingsCamera, VelloView));
+    commands.spawn((Camera2d, SettingsCamera, UiSourceCamera::<0>, VelloView));
     commands.spawn((
         Name::new("SettingsCat"),
         SettingsCat,
@@ -103,247 +95,369 @@ fn setup_settings_menu(
         Transform::from_translation(Vec3::new(440.0, -10.0, 4.0)).with_scale(Vec3::splat(1.45)),
     ));
 
+    let panel_mat = materials.add(PANEL);
+    let border_mat = materials.add(PANEL_BORDER);
+    let row_mat = materials.add(ROW_BG);
+    let font = ui.font_display.clone();
+    let mono_font = ui.font_mono.clone();
+    let btn_slicer = ui.slicer_button_blue.clone();
+    let btn_idle = ui.ui_button_blue_pressed.clone();
+
     commands
         .spawn((
             Name::new("SettingsRoot"),
             SettingsRoot,
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::all(Val::Px(28.0)),
-                ..default()
-            },
-            BackgroundColor(Color::NONE),
+            UiLayoutRoot::new_2d(),
+            UiFetchFromCamera::<0>,
         ))
         .with_children(|root| {
             root.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    max_width: Val::Px(640.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(14.0),
-                    padding: UiRect::all(Val::Px(26.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(PANEL),
-                BorderColor::all(PANEL_BORDER),
+                Name::new("SettingsPanel"),
+                UiLayout::window()
+                    .pos((Rl(50.0), Rl(50.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .size((Vw(42.0), Vh(66.0)))
+                    .pack(),
+                UiDepth::Add(1.0),
             ))
             .with_children(|panel| {
                 panel.spawn((
-                    Text::new("Settings"),
+                    UiLayout::window()
+                        .pos((Ab(0.0), Ab(0.0)))
+                        .anchor(Anchor::TOP_LEFT)
+                        .size((Ab(720.0), Ab(560.0)))
+                        .pack(),
+                    UiMeshPlane2d,
+                    MeshMaterial2d(border_mat.clone()),
+                    Pickable::IGNORE,
+                ));
+                panel.spawn((
+                    UiLayout::window()
+                        .pos((Ab(2.0), Ab(2.0)))
+                        .anchor(Anchor::TOP_LEFT)
+                        .size((Ab(716.0), Ab(556.0)))
+                        .pack(),
+                    UiMeshPlane2d,
+                    MeshMaterial2d(panel_mat.clone()),
+                    Pickable::IGNORE,
+                ));
+
+                panel.spawn((
+                    UiLayout::window()
+                        .pos((Ab(30.0), Ab(26.0)))
+                        .anchor(Anchor::TOP_LEFT)
+                        .pack(),
+                    UiTextSize::from(Ab(34.0)),
+                    Text2d::new("Settings"),
                     TextFont {
-                        font: ui.font.clone(),
+                        font: font.clone(),
                         font_size: 34.0,
                         ..default()
                     },
                     TextColor(TEXT_TITLE),
+                    Pickable::IGNORE,
                 ));
                 panel.spawn((
-                    Text::new("Audio mixes are stored in your balance and applied to music."),
+                    UiLayout::window()
+                        .pos((Ab(30.0), Ab(72.0)))
+                        .anchor(Anchor::TOP_LEFT)
+                        .size((Ab(620.0), Ab(48.0)))
+                        .pack(),
+                    UiTextSize::from(Ab(18.0)),
+                    Text2d::new("Audio mixes are stored in your balance and applied to music."),
                     TextFont {
-                        font: ui.font.clone(),
+                        font: font.clone(),
                         font_size: 18.0,
                         ..default()
                     },
                     TextColor(TEXT_MUTED),
+                    Pickable::IGNORE,
                 ));
 
-                panel.spawn(section_title(&ui, "Audio", ACCENT));
-                panel.spawn(volume_row(&ui, VolumeKind::MenuMusic, "Menu music"));
-                panel.spawn(volume_row(&ui, VolumeKind::GameplayMusic, "Gameplay music"));
+                panel.spawn(section_title_lunex(&font, "Audio", Ab((30.0, 128.0))));
+                spawn_volume_row(
+                    panel,
+                    &font,
+                    &mono_font,
+                    &btn_slicer,
+                    &btn_idle,
+                    &row_mat,
+                    VolumeKind::MenuMusic,
+                    "Menu music",
+                    166.0,
+                );
+                spawn_volume_row(
+                    panel,
+                    &font,
+                    &mono_font,
+                    &btn_slicer,
+                    &btn_idle,
+                    &row_mat,
+                    VolumeKind::GameplayMusic,
+                    "Gameplay music",
+                    248.0,
+                );
 
-                panel.spawn(section_title(&ui, "Controls", ACCENT));
-                panel.spawn(info_row(
-                    &ui,
+                panel.spawn(section_title_lunex(&font, "Controls", Ab((30.0, 348.0))));
+                spawn_info_row(
+                    panel,
+                    &font,
+                    &row_mat,
                     "Esc",
-                    "Back to the main menu (in game: opens exit confirmation).",
-                ));
-                panel.spawn(info_row(&ui, "F5", "Save during a skirmish (enables Continue)."));
+                    "Back to the main menu.",
+                    386.0,
+                );
+                spawn_info_row(
+                    panel,
+                    &font,
+                    &row_mat,
+                    "F5",
+                    "Save during a skirmish.",
+                    462.0,
+                );
 
-                panel
-                    .spawn((
-                        Button,
-                        SettingsAction::Back,
-                        BackButton,
-                        Node {
-                            width: Val::Percent(100.0),
-                            min_height: Val::Px(54.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)),
-                            border: UiRect::all(Val::Px(0.0)),
-                            margin: UiRect::top(Val::Px(10.0)),
-                            ..default()
-                        },
-                        ImageNode::new(ui.ui_button_blue_pressed.clone())
-                            .with_mode(NodeImageMode::Sliced(ui.slicer_button_blue.clone())),
-                        BorderColor::all(Color::NONE),
-                        children![(
-                            BackButtonLabel,
-                            Text::new("Back"),
-                            TextFont {
-                                font: ui.font.clone(),
-                                font_size: 22.0,
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.95, 0.92, 0.84)),
-                            Node {
-                                position_type: PositionType::Relative,
-                                top: Val::Px(0.0),
-                                ..default()
-                            },
-                        )],
-                    ))
-                    ;
+                spawn_primary_button(
+                    panel,
+                    &font,
+                    &btn_slicer,
+                    &btn_idle,
+                    "Back",
+                    SettingsUiAction::Back,
+                    Vec2::new(30.0, 494.0),
+                    Vec2::new(220.0, 52.0),
+                );
             });
         });
 }
 
-fn info_row(ui: &UiAssets, label: &str, body: &str) -> impl Bundle {
+fn section_title_lunex(
+    font: &Handle<Font>,
+    label: &str,
+    pos: impl Into<UiValue<Vec2>>,
+) -> impl Bundle {
     (
-        HoverRow,
-        Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            column_gap: Val::Px(10.0),
-            padding: UiRect::axes(Val::Px(12.0), Val::Px(12.0)),
-            border: UiRect::left(Val::Px(4.0)),
+        UiLayout::window().pos(pos).anchor(Anchor::TOP_LEFT).pack(),
+        UiTextSize::from(Ab(18.0)),
+        Text2d::new(label),
+        TextFont {
+            font: font.clone(),
+            font_size: 18.0,
             ..default()
         },
-        BackgroundColor(ROW_BG),
-        BorderColor::all(ROW_BORDER),
-        children![
-            (
-                Text::new(label),
+        TextColor(ACCENT),
+        Pickable::IGNORE,
+    )
+}
+
+fn spawn_info_row(
+    parent: &mut ChildSpawnerCommands<'_>,
+    font: &Handle<Font>,
+    row_mat: &Handle<ColorMaterial>,
+    label: &str,
+    body: &str,
+    top: f32,
+) {
+    parent
+        .spawn((
+            UiLayout::window()
+                .pos((Ab(30.0), Ab(top)))
+                .anchor(Anchor::TOP_LEFT)
+                .size((Ab(640.0), Ab(62.0)))
+                .pack(),
+            UiDepth::Add(2.0),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(0.0), Ab(0.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .size((Ab(640.0), Ab(62.0)))
+                    .pack(),
+                UiMeshPlane2d,
+                MeshMaterial2d(row_mat.clone()),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(18.0), Ab(18.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .pack(),
+                UiTextSize::from(Ab(16.0)),
+                Text2d::new(label),
                 TextFont {
-                    font: ui.font.clone(),
-                    font_size: 15.0,
+                    font: font.clone(),
+                    font_size: 16.0,
                     ..default()
                 },
                 TextColor(ACCENT),
-                Node {
-                    width: Val::Px(84.0),
-                    ..default()
-                },
-            ),
-            (
-                Text::new(body),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(104.0), Ab(18.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .size((Ab(500.0), Ab(30.0)))
+                    .pack(),
+                UiTextSize::from(Ab(17.0)),
+                Text2d::new(body),
                 TextFont {
-                    font: ui.font.clone(),
+                    font: font.clone(),
                     font_size: 17.0,
                     ..default()
                 },
                 TextColor(TEXT_BODY),
-                Node {
-                    flex_grow: 1.0,
-                    ..default()
-                },
-            )
-        ],
-    )
+                Pickable::IGNORE,
+            ));
+        });
 }
 
-fn volume_row(ui: &UiAssets, kind: VolumeKind, title: &'static str) -> impl Bundle {
-    (
-        HoverRow,
-        Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(10.0),
-            padding: UiRect::axes(Val::Px(12.0), Val::Px(12.0)),
-            border: UiRect::left(Val::Px(4.0)),
-            ..default()
-        },
-        BackgroundColor(ROW_BG),
-        BorderColor::all(ROW_BORDER),
-        children![
-            (
-                Text::new(title),
+fn spawn_volume_row(
+    parent: &mut ChildSpawnerCommands<'_>,
+    font: &Handle<Font>,
+    mono_font: &Handle<Font>,
+    btn_slicer: &TextureSlicer,
+    btn_idle: &Handle<Image>,
+    row_mat: &Handle<ColorMaterial>,
+    kind: VolumeKind,
+    title: &str,
+    top: f32,
+) {
+    parent
+        .spawn((
+            UiLayout::window()
+                .pos((Ab(30.0), Ab(top)))
+                .anchor(Anchor::TOP_LEFT)
+                .size((Ab(640.0), Ab(68.0)))
+                .pack(),
+            UiDepth::Add(2.0),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(0.0), Ab(0.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .size((Ab(640.0), Ab(68.0)))
+                    .pack(),
+                UiMeshPlane2d,
+                MeshMaterial2d(row_mat.clone()),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(18.0), Ab(22.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .pack(),
+                UiTextSize::from(Ab(16.0)),
+                Text2d::new(title),
                 TextFont {
-                    font: ui.font.clone(),
-                    font_size: 15.0,
-                    ..default()
-                },
-                TextColor(ACCENT),
-                Node {
-                    width: Val::Px(160.0),
-                    ..default()
-                },
-            ),
-            (
-                VolumeDisplay(kind),
-                Text::new(""),
-                TextFont {
-                    font: ui.font.clone(),
+                    font: font.clone(),
                     font_size: 16.0,
                     ..default()
                 },
-                TextColor(TEXT_BODY),
-                Node {
-                    flex_grow: 1.0,
-                    justify_content: JustifyContent::FlexEnd,
+                TextColor(ACCENT),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                SettingsVolumeValue(kind),
+                UiLayout::window()
+                    .pos((Ab(350.0), Ab(20.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .pack(),
+                UiTextSize::from(Ab(17.0)),
+                Text2d::new(""),
+                TextFont {
+                    font: mono_font.clone(),
+                    font_size: 17.0,
                     ..default()
                 },
-            ),
-            (
-                Button,
-                VolumeNudge {
+                TextColor(TEXT_BODY),
+                Pickable::IGNORE,
+            ));
+
+            spawn_primary_button(
+                row,
+                font,
+                btn_slicer,
+                btn_idle,
+                "−",
+                SettingsUiAction::Nudge {
                     kind,
                     delta_db: -VOL_STEP_DB,
                 },
-                Node {
-                    min_width: Val::Px(44.0),
-                    min_height: Val::Px(40.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.18, 0.20, 0.22, 0.92)),
-                BorderColor::all(Color::srgba(0.84, 0.73, 0.42, 0.45)),
-                children![(
-                    Text::new("−"),
-                    TextFont {
-                        font: ui.font.clone(),
-                        font_size: 22.0,
-                        ..default()
-                    },
-                    TextColor(TEXT_TITLE),
-                )],
-            ),
-            (
-                Button,
-                VolumeNudge {
+                Vec2::new(510.0, 10.0),
+                Vec2::new(48.0, 46.0),
+            );
+            spawn_primary_button(
+                row,
+                font,
+                btn_slicer,
+                btn_idle,
+                "+",
+                SettingsUiAction::Nudge {
                     kind,
                     delta_db: VOL_STEP_DB,
                 },
-                Node {
-                    min_width: Val::Px(44.0),
-                    min_height: Val::Px(40.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(1.0)),
+                Vec2::new(572.0, 10.0),
+                Vec2::new(48.0, 46.0),
+            );
+        });
+}
+
+fn spawn_primary_button(
+    parent: &mut ChildSpawnerCommands<'_>,
+    font: &Handle<Font>,
+    btn_slicer: &TextureSlicer,
+    btn_idle: &Handle<Image>,
+    label: &str,
+    action: SettingsUiAction,
+    pos: Vec2,
+    size: Vec2,
+) {
+    parent
+        .spawn((
+            SettingsButton { action },
+            LunexTsButtonHover::default(),
+            LunexUiDisabled(false),
+            UiLayout::window()
+                .pos((Ab(pos.x), Ab(pos.y)))
+                .anchor(Anchor::TOP_LEFT)
+                .size((Ab(size.x), Ab(size.y)))
+                .pack(),
+            UiDepth::Add(4.0),
+            Sprite {
+                image: btn_idle.clone(),
+                custom_size: Some(size),
+                image_mode: SpriteImageMode::Sliced(btn_slicer.clone()),
+                ..default()
+            },
+            OnHoverSetCursor::new(SystemCursorIcon::Pointer),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                SettingsButtonLabel,
+                UiLayout::window()
+                    .pos(Rl(50.0))
+                    .anchor(Anchor::CENTER)
+                    .pack(),
+                UiTextSize::from(Rh(60.0)),
+                Text2d::new(label),
+                TextFont {
+                    font: font.clone(),
+                    font_size: if size.x <= 52.0 { 26.0 } else { 22.0 },
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.18, 0.20, 0.22, 0.92)),
-                BorderColor::all(Color::srgba(0.84, 0.73, 0.42, 0.45)),
-                children![(
-                    Text::new("+"),
-                    TextFont {
-                        font: ui.font.clone(),
-                        font_size: 22.0,
-                        ..default()
-                    },
-                    TextColor(TEXT_TITLE),
-                )],
-            ),
-        ],
-    )
+                TextColor(Color::srgb(0.95, 0.92, 0.84)),
+                Pickable::IGNORE,
+            ));
+        })
+        .observe(
+            move |_: On<Pointer<Click>>, mut w: MessageWriter<SettingsMenuClick>| {
+                w.write(SettingsMenuClick(action));
+            },
+        )
+        .observe(lunex_ts_pointer_over)
+        .observe(lunex_ts_pointer_out)
+        .observe(lunex_ts_pointer_click_sound);
 }
 
 fn close_settings_on_escape(
@@ -358,110 +472,64 @@ fn close_settings_on_escape(
     }
 }
 
-fn handle_settings_buttons(
+fn process_settings_clicks(
+    mut clicks: MessageReader<SettingsMenuClick>,
     mut next_state: ResMut<NextState<AppState>>,
     audio: Res<Audio>,
     sounds: Res<UiAudioAssets>,
-    mut balance: ResMut<GameBalance>,
-    music: Res<AudioChannel<MusicChannel>>,
-    app_state: Res<State<AppState>>,
-    back_q: Query<&Interaction, (With<SettingsAction>, Changed<Interaction>)>,
-    nudge_q: Query<(&Interaction, &VolumeNudge), (With<Button>, Changed<Interaction>)>,
+    mut balance: ResMut<game_types::GameBalance>,
 ) {
-    for interaction in &back_q {
-        if *interaction == Interaction::Pressed {
-            audio.play(sounds.click.clone()).with_volume(-10.0);
-            next_state.set(AppState::MainMenu);
-        }
-    }
-
-    for (interaction, nudge) in &nudge_q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        let m = &mut balance.music;
-        match nudge.kind {
-            VolumeKind::MenuMusic => {
-                m.menu_volume_db = (m.menu_volume_db + nudge.delta_db).clamp(VOL_DB_MIN, VOL_DB_MAX);
-                if *app_state.get() == AppState::Settings {
-                    let _ = music.set_volume(m.menu_volume_db);
+    for SettingsMenuClick(action) in clicks.read() {
+        match *action {
+            SettingsUiAction::Back => {
+                next_state.set(AppState::MainMenu);
+            }
+            SettingsUiAction::Nudge { kind, delta_db } => {
+                let music = &mut balance.music;
+                match kind {
+                    VolumeKind::MenuMusic => {
+                        music.menu_volume_db =
+                            (music.menu_volume_db + delta_db).clamp(VOL_DB_MIN, VOL_DB_MAX);
+                    }
+                    VolumeKind::GameplayMusic => {
+                        music.gameplay_volume_db =
+                            (music.gameplay_volume_db + delta_db).clamp(VOL_DB_MIN, VOL_DB_MAX);
+                    }
                 }
-            }
-            VolumeKind::GameplayMusic => {
-                m.gameplay_volume_db =
-                    (m.gameplay_volume_db + nudge.delta_db).clamp(VOL_DB_MIN, VOL_DB_MAX);
+                audio.play(sounds.click.clone()).with_volume(-14.0);
             }
         }
-        audio.play(sounds.click.clone()).with_volume(-14.0);
     }
 }
 
-fn sync_settings_volume_labels(balance: Res<GameBalance>, mut q: Query<(&VolumeDisplay, &mut Text)>) {
+fn sync_settings_volume_labels(
+    balance: Res<game_types::GameBalance>,
+    mut q: Query<(&SettingsVolumeValue, &mut Text2d)>,
+) {
     for (disp, mut text) in &mut q {
-        let v = match disp.0 {
+        let value = match disp.0 {
             VolumeKind::MenuMusic => balance.music.menu_volume_db,
             VolumeKind::GameplayMusic => balance.music.gameplay_volume_db,
         };
-        let s = format!("{v:.1} dB");
-        if **text != s {
-            **text = s;
-        }
+        *text = Text2d::new(format!("{value:.1} dB"));
     }
 }
 
-fn sync_settings_row_hover(
-    mut q: Query<(&Interaction, &mut BackgroundColor, &mut BorderColor), With<HoverRow>>,
-) {
-    for (interaction, mut bg, mut border) in &mut q {
-        let hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
-        *bg = if hovered {
-            BackgroundColor(ROW_BG_HOVER)
-        } else {
-            BackgroundColor(ROW_BG)
-        };
-        *border = BorderColor::all(if hovered {
-            ROW_BORDER_HOVER
-        } else {
-            ROW_BORDER
-        });
-    }
-}
-
-fn sync_back_button_hover(
+fn sync_settings_buttons(
     ui: Res<UiAssets>,
-    audio: Res<Audio>,
-    sounds: Res<UiAudioAssets>,
-    mut q: Query<(&Interaction, &mut ImageNode, &Children), (With<BackButton>, Changed<Interaction>)>,
-    mut label_q: Query<&mut Node, With<BackButtonLabel>>,
+    mut buttons: Query<
+        (&LunexTsButtonHover, &LunexUiDisabled, &mut Sprite),
+        With<SettingsButton>,
+    >,
 ) {
-    for (interaction, mut image, children) in &mut q {
-        let hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
-        image.image = if hovered {
+    for (hover, disabled, mut sprite) in &mut buttons {
+        sprite.image = if disabled.0 {
+            ui.ui_button_blue_pressed.clone()
+        } else if hover.0 {
             ui.ui_button_blue.clone()
         } else {
             ui.ui_button_blue_pressed.clone()
         };
-
-        match *interaction {
-            Interaction::Hovered => {
-                audio.play(sounds.hover.clone()).with_volume(-16.0);
-            }
-            Interaction::Pressed => {
-                audio.play(sounds.click.clone()).with_volume(-10.0);
-            }
-            _ => {}
-        }
-
-        // Nudge label upward on press for tactile feedback.
-        for child in children.iter() {
-            if let Ok(mut node) = label_q.get_mut(child) {
-                node.top = if *interaction == Interaction::Pressed {
-                    Val::Px(-15.0)
-                } else {
-                    Val::Px(0.0)
-                };
-            }
-        }
     }
 }
 
@@ -481,4 +549,3 @@ fn cleanup_settings_menu(
         commands.entity(entity).despawn();
     }
 }
-

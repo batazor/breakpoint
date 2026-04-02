@@ -53,10 +53,7 @@ impl Plugin for GameAudioPlugin {
                 Update,
                 play_gameplay_audio.run_if(in_state(AppState::Playing)),
             )
-            .add_systems(
-                OnEnter(AppState::MainMenu),
-                start_menu_music,
-            )
+            .add_systems(OnEnter(AppState::MainMenu), start_menu_music)
             .add_systems(
                 OnEnter(AppState::Playing),
                 (stop_music, start_gameplay_music).chain(),

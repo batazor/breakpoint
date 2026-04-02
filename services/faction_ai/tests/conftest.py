@@ -268,8 +268,16 @@ class StubDescriptionGenerator:
 
     def describe(self, payload) -> DescriptionResponse:
         return DescriptionResponse(
-            description=f"{payload.subject_name} keeps moving after the skirmish at Red Ford.",
+            description=f"{payload.subject_name} не сбавляет шаг после схватки у Красного Брода.",
             model="stub-qwen",
+        )
+
+    def stream_describe(self, payload):
+        yield '{"event":"delta","delta":"Ivar не сбавляет шаг"}\n'
+        yield '{"event":"delta","delta":" после схватки у Красного Брода."}\n'
+        yield (
+            '{"event":"final","description":"Ivar не сбавляет шаг после схватки у Красного Брода.",'
+            '"model":"stub-qwen"}\n'
         )
 
 
@@ -278,6 +286,9 @@ class UnavailableDescriptionGenerator:
         return False
 
     def describe(self, payload) -> DescriptionResponse:
+        raise DescriptionModelUnavailable("stub backend is unavailable")
+
+    def stream_describe(self, payload):
         raise DescriptionModelUnavailable("stub backend is unavailable")
 
 

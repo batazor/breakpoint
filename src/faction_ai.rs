@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    io::{BufRead, BufReader},
     sync::{Mutex, mpsc},
     thread,
     time::Duration,
@@ -12,6 +13,9 @@ use game_types::{Hp, Relations};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use self::core::{
+    OwnedStructure, build_owner_build_context, choose_build_site_origin, select_build_action_index,
+};
 use crate::{
     ai_decision_log::{self, AiDecisionLog, AiDecisionLogConfig},
     buildings::{
@@ -23,16 +27,13 @@ use crate::{
     map::TileMap,
     npc_ai::{NpcIntentHistory, NpcUtilityIntent},
     npcs::{
-        Hunger, Npc, NpcKind, NpcMemoryLog, NpcMood, NpcMotion, NpcMotionGoal,
-        ScheduleActivity, Sleep, WorkSchedule,
+        Hunger, Npc, NpcKind, NpcMemoryLog, NpcMood, NpcMotion, NpcMotionGoal, ScheduleActivity,
+        Sleep, WorkSchedule,
     },
     resources::{
         Faction, FactionKind, FactionPower, Player, PlayerId, Stockpile,
         effective_ai_status_between,
     },
-};
-use self::core::{
-    OwnedStructure, build_owner_build_context, choose_build_site_origin, select_build_action_index,
 };
 
 const DEFAULT_SERVICE_URL: &str = "http://127.0.0.1:8091";
@@ -160,6 +161,7 @@ pub struct DescriptionCacheEntry {
     #[allow(dead_code)]
     pub model: String,
     pub error: Option<String>,
+    pub is_partial: bool,
 }
 
 #[derive(Resource)]
@@ -194,7 +196,13 @@ struct FactionAiServiceResult {
 struct DescriptionServiceResult {
     cache_key: String,
     signature: String,
-    response: Result<ServiceDescriptionResponse, String>,
+    event: DescriptionServiceEvent,
+}
+
+#[derive(Clone, Debug)]
+enum DescriptionServiceEvent {
+    Delta(String),
+    Final(Result<ServiceDescriptionResponse, String>),
 }
 
 #[derive(Serialize)]
@@ -377,6 +385,13 @@ struct ServiceDescriptionRequest {
 struct ServiceDescriptionResponse {
     description: String,
     model: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum ServiceDescriptionStreamEvent {
+    Delta { delta: String },
+    Final { description: String, model: String },
 }
 
 pub fn description_cache_key_for_actor(entity: Entity) -> String {
@@ -650,13 +665,19 @@ pub fn request_selected_actor_description(
         return;
     }
 
-    let hp = hp_q
+    let hp = hp_q.get(entity).copied().unwrap_or_else(|_| Hp::new(0, 1));
+    let hunger = hunger_q
         .get(entity)
-        .copied()
-        .unwrap_or_else(|_| Hp::new(0, 1));
-    let hunger = hunger_q.get(entity).ok().map(|value| value.food.round() as i32);
-    let mood = mood_q.get(entity).ok().map(|value| value.current.round() as i32);
-    let rest = sleep_q.get(entity).ok().map(|value| value.rest.round() as i32);
+        .ok()
+        .map(|value| value.food.round() as i32);
+    let mood = mood_q
+        .get(entity)
+        .ok()
+        .map(|value| value.current.round() as i32);
+    let rest = sleep_q
+        .get(entity)
+        .ok()
+        .map(|value| value.rest.round() as i32);
     let faction = players
         .iter()
         .find(|(id, _)| **id == *owner)
@@ -676,7 +697,10 @@ pub fn request_selected_actor_description(
             0.0
         }),
     );
-    stats.insert("health".to_string(), json!(format!("{}/{}", hp.current, hp.max)));
+    stats.insert(
+        "health".to_string(),
+        json!(format!("{}/{}", hp.current, hp.max)),
+    );
     if let Some(hunger) = hunger {
         stats.insert("hunger".to_string(), json!(hunger));
     }
@@ -710,7 +734,10 @@ pub fn request_selected_actor_description(
             relationships.insert(target_name, json!(*score));
         }
         relationships.insert("npc_default".to_string(), json!(relations.npc_default));
-        relationships.insert("animal_default".to_string(), json!(relations.animal_default));
+        relationships.insert(
+            "animal_default".to_string(),
+            json!(relations.animal_default),
+        );
     }
 
     let mut history_events = memory_q
@@ -818,8 +845,7 @@ pub fn request_local_faction_description(
         return;
     }
     let owner = PlayerId(local_player.0);
-    let Some((_, faction, power, stockpile)) =
-        players.iter().find(|(id, _, _, _)| id.0 == owner.0)
+    let Some((_, faction, power, stockpile)) = players.iter().find(|(id, _, _, _)| id.0 == owner.0)
     else {
         return;
     };
@@ -886,7 +912,10 @@ pub fn request_local_faction_description(
             history_events.push(ServiceDescriptionHistoryEvent {
                 tick: None,
                 title: "Training priority".to_string(),
-                details: format!("{:?} x{}: {}", action.unit_kind, action.count, action.rationale),
+                details: format!(
+                    "{:?} x{}: {}",
+                    action.unit_kind, action.count, action.rationale
+                ),
                 impact: "mixed",
             });
         }
@@ -942,23 +971,36 @@ pub fn collect_description_ai_responses(mut runtime: ResMut<DescriptionAiRuntime
     drop(receiver);
 
     for result in drained {
-        runtime.in_flight.remove(&result.cache_key);
-        match result.response {
-            Ok(response) => {
-                runtime.cache.insert(
-                    result.cache_key,
-                    DescriptionCacheEntry {
-                        signature: result.signature,
-                        text: response.description,
-                        model: response.model,
-                        error: None,
-                    },
-                );
-            }
-            Err(err) => {
+        match result.event {
+            DescriptionServiceEvent::Delta(delta) => {
                 let entry = runtime.cache.entry(result.cache_key).or_default();
                 entry.signature = result.signature;
-                entry.error = Some(err);
+                entry.error = None;
+                entry.is_partial = true;
+                entry.text.push_str(&delta);
+            }
+            DescriptionServiceEvent::Final(response) => {
+                runtime.in_flight.remove(&result.cache_key);
+                match response {
+                    Ok(response) => {
+                        runtime.cache.insert(
+                            result.cache_key,
+                            DescriptionCacheEntry {
+                                signature: result.signature,
+                                text: response.description,
+                                model: response.model,
+                                error: None,
+                                is_partial: false,
+                            },
+                        );
+                    }
+                    Err(err) => {
+                        let entry = runtime.cache.entry(result.cache_key).or_default();
+                        entry.signature = result.signature;
+                        entry.error = Some(err);
+                        entry.is_partial = false;
+                    }
+                }
             }
         }
     }
@@ -983,11 +1025,8 @@ pub fn apply_faction_ai_build_actions(
         let Some((_, stockpile)) = players.iter().find(|(player_id, _)| *player_id == owner) else {
             continue;
         };
-        let Some(selected_index) = select_build_action_index(
-            &plan.pending_build_actions,
-            stockpile,
-            plan.directive,
-        )
+        let Some(selected_index) =
+            select_build_action_index(&plan.pending_build_actions, stockpile, plan.directive)
         else {
             continue;
         };
@@ -1216,8 +1255,18 @@ fn queue_description_request(
 ) {
     let sender = runtime.sender.clone();
     let service_url = config.service_url.clone();
-    let timeout_secs = config.timeout_secs;
+    let timeout_secs = config.timeout_secs.max(45);
     runtime.in_flight.insert(cache_key.clone());
+    runtime.cache.insert(
+        cache_key.clone(),
+        DescriptionCacheEntry {
+            signature: signature.clone(),
+            text: String::new(),
+            model: String::new(),
+            error: None,
+            is_partial: false,
+        },
+    );
     runtime
         .next_poll_at
         .insert(cache_key.clone(), now + config.poll_interval_secs.max(8.0));
@@ -1228,20 +1277,49 @@ fn queue_description_request(
             .build()
             .map_err(|err| format!("description client build failed: {err}"))
             .and_then(|client| {
-                client
-                    .post(format!("{}/describe", service_url.trim_end_matches('/')))
+                let response = client
+                    .post(format!(
+                        "{}/describe_stream",
+                        service_url.trim_end_matches('/')
+                    ))
                     .json(&payload)
                     .send()
                     .map_err(|err| format!("description request failed: {err}"))?
                     .error_for_status()
-                    .map_err(|err| format!("description service error: {err}"))?
-                    .json::<ServiceDescriptionResponse>()
-                    .map_err(|err| format!("description decode failed: {err}"))
+                    .map_err(|err| format!("description service error: {err}"))?;
+
+                let reader = BufReader::new(response);
+                for line in reader.lines() {
+                    let line =
+                        line.map_err(|err| format!("description stream read failed: {err}"))?;
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    match serde_json::from_str::<ServiceDescriptionStreamEvent>(&line)
+                        .map_err(|err| format!("description stream decode failed: {err}"))?
+                    {
+                        ServiceDescriptionStreamEvent::Delta { delta } => {
+                            if delta.is_empty() {
+                                continue;
+                            }
+                            let _ = sender.send(DescriptionServiceResult {
+                                cache_key: cache_key.clone(),
+                                signature: signature.clone(),
+                                event: DescriptionServiceEvent::Delta(delta),
+                            });
+                        }
+                        ServiceDescriptionStreamEvent::Final { description, model } => {
+                            return Ok(ServiceDescriptionResponse { description, model });
+                        }
+                    }
+                }
+
+                Err("description stream ended without final event".to_string())
             });
         let _ = sender.send(DescriptionServiceResult {
             cache_key,
             signature,
-            response,
+            event: DescriptionServiceEvent::Final(response),
         });
     });
 }
@@ -1282,7 +1360,10 @@ fn find_owner_build_site_cell(
             footprint: *footprint,
         })
         .collect::<Vec<_>>();
-    let all_sites = sites.iter().map(|(_, footprint)| *footprint).collect::<Vec<_>>();
+    let all_sites = sites
+        .iter()
+        .map(|(_, footprint)| *footprint)
+        .collect::<Vec<_>>();
     let owner_ctx = build_owner_build_context(owner_buildings, all_buildings, all_sites);
     let mut blocked_cells = std::collections::HashSet::new();
     for y in 0..tilemap.height as i32 {

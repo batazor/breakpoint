@@ -68,7 +68,9 @@ pub fn planner_building_footprint(kind: BuildingKind) -> UVec2 {
         BuildingKind::Garden => UVec2::new(4, 4),
         BuildingKind::House | BuildingKind::OrcHouse => UVec2::new(2, 2),
         BuildingKind::OrcTower | BuildingKind::Tower => UVec2::new(2, 2),
-        BuildingKind::Archery | BuildingKind::Barracks | BuildingKind::Monastery => UVec2::new(3, 3),
+        BuildingKind::Archery | BuildingKind::Barracks | BuildingKind::Monastery => {
+            UVec2::new(3, 3)
+        }
         BuildingKind::Castle => UVec2::new(4, 4),
     }
 }
@@ -79,7 +81,9 @@ pub fn faction_ai_emergency_reserve(
 ) -> FactionAiReserve {
     let threatened = matches!(
         directive,
-        Some(FactionAiDirective::Defend | FactionAiDirective::Recover | FactionAiDirective::Regroup)
+        Some(
+            FactionAiDirective::Defend | FactionAiDirective::Recover | FactionAiDirective::Regroup
+        )
     );
     let food = if threatened {
         AI_EMERGENCY_RESERVE_FOOD + 8
@@ -125,19 +129,18 @@ fn budget_bucket_for_building(kind: BuildingKind) -> FactionBudgetBucket {
     }
 }
 
-fn build_budget_ratio(
-    bucket: FactionBudgetBucket,
-    directive: Option<FactionAiDirective>,
-) -> f32 {
+fn build_budget_ratio(bucket: FactionBudgetBucket, directive: Option<FactionAiDirective>) -> f32 {
     match bucket {
         FactionBudgetBucket::Construction => match directive {
             Some(FactionAiDirective::Defend | FactionAiDirective::Recover) => 0.55,
             _ => AI_CONSTRUCTION_BUDGET_RATIO,
         },
         FactionBudgetBucket::Military => match directive {
-            Some(FactionAiDirective::Defend | FactionAiDirective::Recover | FactionAiDirective::Regroup) => {
-                AI_MILITARY_BUDGET_RATIO_THREATENED
-            }
+            Some(
+                FactionAiDirective::Defend
+                | FactionAiDirective::Recover
+                | FactionAiDirective::Regroup,
+            ) => AI_MILITARY_BUDGET_RATIO_THREATENED,
             Some(FactionAiDirective::Raid | FactionAiDirective::GarrisonTowers) => 0.78,
             _ => AI_MILITARY_BUDGET_RATIO,
         },
@@ -174,14 +177,16 @@ pub fn select_build_action_index(
     directive: Option<FactionAiDirective>,
 ) -> Option<usize> {
     let reserve = faction_ai_emergency_reserve(stockpile, directive);
-    actions
-        .iter()
-        .position(|action| build_action_within_budget(action.building_kind, stockpile, reserve, directive))
+    actions.iter().position(|action| {
+        build_action_within_budget(action.building_kind, stockpile, reserve, directive)
+    })
 }
 
 pub fn build_zone_for_kind(kind: BuildingKind) -> FactionBuildZone {
     match kind {
-        BuildingKind::House | BuildingKind::Tent | BuildingKind::OrcHouse => FactionBuildZone::Housing,
+        BuildingKind::House | BuildingKind::Tent | BuildingKind::OrcHouse => {
+            FactionBuildZone::Housing
+        }
         BuildingKind::Archery | BuildingKind::Barracks => FactionBuildZone::Military,
         BuildingKind::Garden | BuildingKind::Campfire => FactionBuildZone::Economic,
         BuildingKind::Tower | BuildingKind::OrcTower => FactionBuildZone::Defensive,
@@ -440,10 +445,7 @@ mod tests {
             stone: 32,
             gold: 0,
         };
-        assert_eq!(
-            select_build_action_index(&actions, &stockpile, None),
-            None
-        );
+        assert_eq!(select_build_action_index(&actions, &stockpile, None), None);
     }
 
     #[test]

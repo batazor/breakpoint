@@ -240,8 +240,8 @@ fn update_mice(
 
         if let Some(anchor) = choose_mouse_anchor(&buildings) {
             let current_anchor = brain.colony_anchor;
-            brain.colony_anchor +=
-                (anchor - current_anchor) * (time.delta_secs() * 0.4 * clock.work_multiplier()).clamp(0.0, 1.0);
+            brain.colony_anchor += (anchor - current_anchor)
+                * (time.delta_secs() * 0.4 * clock.work_multiplier()).clamp(0.0, 1.0);
         }
 
         if brain.state == MouseState::Walking {
@@ -260,7 +260,15 @@ fn update_mice(
 
 fn move_mice(
     time: Res<Time>,
-    mut mice: Query<(&MoveSpeed, &mut LookDirection, &mut Transform, &mut MouseBrain), With<Mouse>>,
+    mut mice: Query<
+        (
+            &MoveSpeed,
+            &mut LookDirection,
+            &mut Transform,
+            &mut MouseBrain,
+        ),
+        With<Mouse>,
+    >,
 ) {
     for (speed, mut look, mut tf, mut brain) in &mut mice {
         if brain.state != MouseState::Walking {
@@ -291,16 +299,31 @@ fn animate_mice(
     time: Res<Time>,
     mut commands: Commands,
     clock: Res<GameClock>,
-    mut mice: Query<(Entity, &mut MouseBrain, &mut Sprite, &Hp, Option<&MouseDeathDay>), With<Mouse>>,
+    mut mice: Query<
+        (
+            Entity,
+            &mut MouseBrain,
+            &mut Sprite,
+            &Hp,
+            Option<&MouseDeathDay>,
+        ),
+        With<Mouse>,
+    >,
 ) {
     for (entity, mut brain, mut sprite, hp, death_day) in &mut mice {
         if hp.current == 0 && death_day.is_none() {
             brain.state = MouseState::Dead;
             brain.clip = MouseClip::Dead;
-            commands.entity(entity).insert(MouseDeathDay { day: clock.day });
-        } else if hp.current > 0 && matches!(brain.state, MouseState::Walking | MouseState::Waiting) {
+            commands
+                .entity(entity)
+                .insert(MouseDeathDay { day: clock.day });
+        } else if hp.current > 0 && matches!(brain.state, MouseState::Walking | MouseState::Waiting)
+        {
             // no-op
-        } else if hp.current > 0 && brain.state != MouseState::Dead && brain.state != MouseState::Hurt {
+        } else if hp.current > 0
+            && brain.state != MouseState::Dead
+            && brain.state != MouseState::Hurt
+        {
             brain.state = MouseState::Hurt;
             brain.clip = MouseClip::Hurt;
             brain.hurt_timer = Timer::from_seconds(MOUSE_HURT_FLASH_SECS, TimerMode::Once);
@@ -350,12 +373,7 @@ fn sync_mouse_sprite_clip(
     }
 }
 
-fn spawn_mouse(
-    commands: &mut Commands,
-    map_root: Entity,
-    assets: &MouseAssets,
-    anchor: Vec2,
-) {
+fn spawn_mouse(commands: &mut Commands, map_root: Entity, assets: &MouseAssets, anchor: Vec2) {
     let pos = anchor
         + Vec2::new(
             rand::rng().random_range(-CELL_SIZE.x..=CELL_SIZE.x),
@@ -390,14 +408,17 @@ fn spawn_mouse(
                     index: 0,
                 },
             ),
-            Transform::from_translation(pos.extend(MOUSE_BASE_Z))
-                .with_scale(Vec3::splat(CELL_SIZE.x / MOUSE_FRAME_PX as f32 * MOUSE_WORLD_SCALE)),
+            Transform::from_translation(pos.extend(MOUSE_BASE_Z)).with_scale(Vec3::splat(
+                CELL_SIZE.x / MOUSE_FRAME_PX as f32 * MOUSE_WORLD_SCALE,
+            )),
         ))
         .id();
     commands.entity(map_root).add_child(mouse);
 }
 
-fn choose_mouse_anchor(buildings: &Query<(&Building, &BuildingFootprint), With<Building>>) -> Option<Vec2> {
+fn choose_mouse_anchor(
+    buildings: &Query<(&Building, &BuildingFootprint), With<Building>>,
+) -> Option<Vec2> {
     let mut anchors = buildings
         .iter()
         .filter_map(|(building, footprint)| {

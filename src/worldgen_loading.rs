@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::asset_loading::{in_playing_state, AppState};
+use crate::asset_loading::{AppState, in_playing_state};
 use crate::ui_assets::UiAssets;
 use crate::{DeferredStartup, DeferredStartupPhase};
 
@@ -44,7 +44,9 @@ impl Plugin for WorldgenLoadingPlugin {
 fn should_show_worldgen_loading(startup: Option<Res<DeferredStartup>>) -> bool {
     !matches!(
         startup.as_deref(),
-        None | Some(DeferredStartup { phase: DeferredStartupPhase::Done })
+        None | Some(DeferredStartup {
+            phase: DeferredStartupPhase::Done
+        })
     )
 }
 
@@ -157,6 +159,7 @@ fn ensure_worldgen_loading_ui(
 
 fn worldgen_progress_and_label(startup: &DeferredStartup) -> (f32, &'static str) {
     match startup.phase {
+        DeferredStartupPhase::ShowLoadingScreen => (0.08, "Preparing world…"),
         DeferredStartupPhase::PopulateWorld => (0.35, "Generating world…"),
         DeferredStartupPhase::FinalizeWorld => (0.85, "Finalizing world…"),
         DeferredStartupPhase::Done => (1.0, "Done"),
@@ -207,4 +210,3 @@ fn cleanup_worldgen_loading_ui(
         commands.entity(entity).despawn();
     }
 }
-

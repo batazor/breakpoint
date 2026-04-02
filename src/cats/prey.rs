@@ -14,18 +14,39 @@ use super::{
 
 pub(super) fn cats_hunt_prey(
     mut commands: Commands,
-    mut cats: Query<(&Transform, &mut CatBrain, &mut Hp), (With<Cat>, Without<Rat>, Without<Mouse>, Without<Bird>)>,
+    mut cats: Query<
+        (&Transform, &mut CatBrain, &mut Hp),
+        (With<Cat>, Without<Rat>, Without<Mouse>, Without<Bird>),
+    >,
     mut prey: ParamSet<(
         Query<
-            (Entity, &Transform, &mut Hp, &mut RatBrain, Option<&RatDeathDay>),
+            (
+                Entity,
+                &Transform,
+                &mut Hp,
+                &mut RatBrain,
+                Option<&RatDeathDay>,
+            ),
             (With<Rat>, Without<Cat>, Without<Mouse>, Without<Bird>),
         >,
         Query<
-            (Entity, &Transform, &mut Hp, &mut MouseBrain, Option<&MouseDeathDay>),
+            (
+                Entity,
+                &Transform,
+                &mut Hp,
+                &mut MouseBrain,
+                Option<&MouseDeathDay>,
+            ),
             (With<Mouse>, Without<Cat>, Without<Rat>, Without<Bird>),
         >,
         Query<
-            (Entity, &Transform, &mut Hp, &mut BirdBrain, Option<&BirdDeathDay>),
+            (
+                Entity,
+                &Transform,
+                &mut Hp,
+                &mut BirdBrain,
+                Option<&BirdDeathDay>,
+            ),
             (With<Bird>, Without<Cat>, Without<Rat>, Without<Mouse>),
         >,
     )>,
@@ -66,8 +87,16 @@ pub(super) fn cats_hunt_prey(
                 &mut prey_hp,
                 death_day.is_some(),
                 |dead| {
-                    prey_brain.state = if dead { MouseState::Dead } else { MouseState::Hurt };
-                    prey_brain.clip = if dead { MouseClip::Dead } else { MouseClip::Hurt };
+                    prey_brain.state = if dead {
+                        MouseState::Dead
+                    } else {
+                        MouseState::Hurt
+                    };
+                    prey_brain.clip = if dead {
+                        MouseClip::Dead
+                    } else {
+                        MouseClip::Hurt
+                    };
                 },
             );
             continue;
@@ -88,7 +117,11 @@ pub(super) fn cats_hunt_prey(
             &mut prey_hp,
             death_day.is_some(),
             |dead| {
-                prey_brain.state = if dead { BirdState::Dead } else { BirdState::Hurt };
+                prey_brain.state = if dead {
+                    BirdState::Dead
+                } else {
+                    BirdState::Hurt
+                };
                 prey_brain.clip = if dead { BirdClip::Dead } else { BirdClip::Hurt };
                 prey_brain.on_ground = true;
             },

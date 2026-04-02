@@ -3,8 +3,8 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use crate::buildings::{CampfireAnimation, CastleCore};
 use crate::{
     UpdatePhase,
-    cats::Cat,
     asset_loading::in_playing_state,
+    cats::Cat,
     inventory::{ItemKind, sync_equipped_tools_with_inventory},
     map::{CELL_SIZE, cell_center_local},
     navigation::sync_npc_navigation_agents,
@@ -137,9 +137,10 @@ fn auto_socialize_unhappy_npcs(
             continue;
         }
 
-        if let (Ok((_, mut left_social)), Ok(left_relations)) =
-            (social_q.get_mut(left_entity), npc_relations_q.get(left_entity))
-        {
+        if let (Ok((_, mut left_social)), Ok(left_relations)) = (
+            social_q.get_mut(left_entity),
+            npc_relations_q.get(left_entity),
+        ) {
             if left_social.talk_cooldown_secs <= 0.0 {
                 let left_pos = cell_center_local(left_cell);
                 let mut best_cat = None;

@@ -26,7 +26,8 @@ pub enum AnimalKind {
 
 impl AnimalKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("AnimalKind message must be defined")
+        self.get_message()
+            .expect("AnimalKind message must be defined")
     }
 }
 

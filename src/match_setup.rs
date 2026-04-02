@@ -14,6 +14,7 @@ use crate::{
     npcs::{NpcAssets, NpcKind, spawn_npc},
     resources::{Stockpile, queue_despawn_if_exists},
     rocks::Rock,
+    start_menu::StartMenuState,
     trees::Tree,
 };
 use sheep::MoverOccupancy;
@@ -58,14 +59,29 @@ pub struct MatchSetup {
 
 const INITIAL_PLAYER_COUNT: u32 = 3;
 
-const HUMAN_ONE_BUILDINGS: &[StartingBuilding] = &[StartingBuilding {
-    kind: BuildingKind::Castle,
-    level: 1,
-    origin_offset: IVec2::new(0, 0),
-}];
-const HUMAN_ONE_UNITS: &[StartingUnit] = &[StartingUnit {
+pub(crate) const MAX_FACTION_DISPLAY_NAME_LEN: usize = 32;
+
+pub(crate) fn resolved_faction_name_from_menu(
+    menu: &StartMenuState,
+    default_name: &str,
+    player_id: PlayerId,
+) -> String {
+    let idx = player_id.0 as usize;
+    let Some(raw) = menu.faction_name_overrides.get(idx) else {
+        return default_name.to_string();
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default_name.to_string();
+    }
+    trimmed.chars().take(MAX_FACTION_DISPLAY_NAME_LEN).collect()
+}
+
+/// Iron Banner — harder start: one pioneer, no prefab base, extra supplies in the stockpile.
+const IRON_BANNER_BUILDINGS: &[StartingBuilding] = &[];
+const IRON_BANNER_UNITS: &[StartingUnit] = &[StartingUnit {
     kind: NpcKind::Pawn,
-    count: 2,
+    count: 1,
     cell_offset: IVec2::new(2, 5),
 }];
 const HUMAN_TWO_BUILDINGS: &[StartingBuilding] = &[StartingBuilding {
@@ -112,6 +128,16 @@ fn stockpile_from_starting_resources(resources: StartingResources) -> Stockpile 
     }
 }
 
+fn iron_banner_starting_stockpile(balance: &GameBalance) -> Stockpile {
+    let base = stockpile_from_starting_resources(balance.starting_resources.human);
+    Stockpile {
+        food: base.food.saturating_add(32),
+        wood: base.wood.saturating_add(64),
+        stone: base.stone.saturating_add(24),
+        gold: base.gold.saturating_add(40),
+    }
+}
+
 fn game_start_profiles(balance: &GameBalance) -> [GameStartProfile; INITIAL_PLAYER_COUNT as usize] {
     let human_stockpile = stockpile_from_starting_resources(balance.starting_resources.human);
     let orc_stockpile = stockpile_from_starting_resources(balance.starting_resources.orc);
@@ -120,9 +146,9 @@ fn game_start_profiles(balance: &GameBalance) -> [GameStartProfile; INITIAL_PLAY
             player_id: PlayerId(0),
             kind: FactionKind::Human,
             name: "Iron Banner",
-            stockpile: human_stockpile.clone(),
-            buildings: HUMAN_ONE_BUILDINGS,
-            units: HUMAN_ONE_UNITS,
+            stockpile: iron_banner_starting_stockpile(balance),
+            buildings: IRON_BANNER_BUILDINGS,
+            units: IRON_BANNER_UNITS,
         },
         GameStartProfile {
             player_id: PlayerId(1),
@@ -143,10 +169,10 @@ fn game_start_profiles(balance: &GameBalance) -> [GameStartProfile; INITIAL_PLAY
     ]
 }
 
-fn profile_summary(profile: &GameStartProfile) -> FactionStartSummary {
+fn profile_summary(profile: &GameStartProfile, display_name: String) -> FactionStartSummary {
     FactionStartSummary {
         player_id: profile.player_id,
-        faction_name: profile.name.to_string(),
+        faction_name: display_name,
         kind: profile.kind,
         building_summary: profile
             .buildings
@@ -173,17 +199,24 @@ fn profile_summary(profile: &GameStartProfile) -> FactionStartSummary {
     }
 }
 
-pub fn setup_players(mut commands: Commands, balance: Res<GameBalance>) {
+pub fn setup_players(mut commands: Commands, balance: Res<GameBalance>, menu: Res<StartMenuState>) {
     let profiles = game_start_profiles(&balance);
     let match_setup = MatchSetup {
-        factions: profiles.iter().map(profile_summary).collect(),
+        factions: profiles
+            .iter()
+            .map(|p| {
+                let display = resolved_faction_name_from_menu(&menu, p.name, p.player_id);
+                profile_summary(p, display)
+            })
+            .collect(),
     };
     for profile in profiles {
+        let name = resolved_faction_name_from_menu(&menu, profile.name, profile.player_id);
         commands.spawn((
             Player,
             profile.player_id,
             Faction {
-                name: profile.name.to_string(),
+                name,
                 kind: profile.kind,
             },
             FactionPower::default(),

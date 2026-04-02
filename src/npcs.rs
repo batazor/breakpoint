@@ -467,7 +467,8 @@ pub enum NpcMemoryKind {
 
 impl NpcMemoryKind {
     pub fn label(self) -> &'static str {
-        self.get_message().expect("NpcMemoryKind message must be defined")
+        self.get_message()
+            .expect("NpcMemoryKind message must be defined")
     }
 
     pub const fn base_mood_delta(self) -> f32 {

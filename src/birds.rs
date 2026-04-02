@@ -50,7 +50,12 @@ impl Plugin for BirdPlugin {
             )
             .add_systems(
                 Update,
-                (update_birds, move_birds, animate_birds, sync_bird_sprite_clip)
+                (
+                    update_birds,
+                    move_birds,
+                    animate_birds,
+                    sync_bird_sprite_clip,
+                )
                     .run_if(in_state(AppState::Playing)),
             );
     }
@@ -252,10 +257,10 @@ fn update_birds(
             brain.clip = BirdClip::Dead;
             brain.on_ground = true;
             brain.target = brain.ground_anchor;
-            tf.translation.z += (BIRD_GROUND_Z - tf.translation.z)
-                * (time.delta_secs() * 6.0).clamp(0.0, 1.0);
-            tf.translation.y +=
-                (brain.ground_anchor.y - tf.translation.y) * (time.delta_secs() * 5.0).clamp(0.0, 1.0);
+            tf.translation.z +=
+                (BIRD_GROUND_Z - tf.translation.z) * (time.delta_secs() * 6.0).clamp(0.0, 1.0);
+            tf.translation.y += (brain.ground_anchor.y - tf.translation.y)
+                * (time.delta_secs() * 5.0).clamp(0.0, 1.0);
             continue;
         }
 
@@ -332,7 +337,15 @@ fn update_birds(
 
 fn move_birds(
     time: Res<Time>,
-    mut birds: Query<(&MoveSpeed, &mut LookDirection, &mut Transform, &mut BirdBrain), With<Bird>>,
+    mut birds: Query<
+        (
+            &MoveSpeed,
+            &mut LookDirection,
+            &mut Transform,
+            &mut BirdBrain,
+        ),
+        With<Bird>,
+    >,
 ) {
     for (speed, mut look, mut tf, mut brain) in &mut birds {
         if brain.state != BirdState::Walk {
@@ -356,16 +369,19 @@ fn move_birds(
         }
         let dir = delta.normalize_or_zero();
         let step = speed.units_per_sec * time.delta_secs();
-        let next = if step >= dist { brain.target } else { pos + dir * step };
+        let next = if step >= dist {
+            brain.target
+        } else {
+            pos + dir * step
+        };
         tf.translation.x = next.x;
         tf.translation.y = next.y;
-        tf.translation.z += (
-            if brain.on_ground {
-                BIRD_GROUND_Z
-            } else {
-                BIRD_PERCH_Z
-            } - tf.translation.z
-        ) * (time.delta_secs() * 7.0).clamp(0.0, 1.0);
+        tf.translation.z += (if brain.on_ground {
+            BIRD_GROUND_Z
+        } else {
+            BIRD_PERCH_Z
+        } - tf.translation.z)
+            * (time.delta_secs() * 7.0).clamp(0.0, 1.0);
         look.value = dir;
     }
 }
@@ -374,14 +390,25 @@ fn animate_birds(
     time: Res<Time>,
     clock: Res<GameClock>,
     mut commands: Commands,
-    mut birds: Query<(Entity, &mut BirdBrain, &mut Sprite, &Hp, Option<&BirdDeathDay>), With<Bird>>,
+    mut birds: Query<
+        (
+            Entity,
+            &mut BirdBrain,
+            &mut Sprite,
+            &Hp,
+            Option<&BirdDeathDay>,
+        ),
+        With<Bird>,
+    >,
 ) {
     for (entity, mut brain, mut sprite, hp, death_day) in &mut birds {
         if hp.current == 0 && death_day.is_none() {
             brain.state = BirdState::Dead;
             brain.clip = BirdClip::Dead;
             brain.on_ground = true;
-            commands.entity(entity).insert(BirdDeathDay { day: clock.day });
+            commands
+                .entity(entity)
+                .insert(BirdDeathDay { day: clock.day });
         }
 
         brain.anim_timer.tick(time.delta());
@@ -458,7 +485,9 @@ fn spawn_bird(
                 last_hp: BIRD_HP,
             },
             Hp::full(BIRD_HP),
-            DeathDrops { food: BIRD_FOOD_DROPS },
+            DeathDrops {
+                food: BIRD_FOOD_DROPS,
+            },
             RelationClass::Animal,
             Relations::neutral(),
             MoveSpeed::new(BIRD_SPEED),
@@ -471,8 +500,9 @@ fn spawn_bird(
                     index: 0,
                 },
             ),
-            Transform::from_translation(perch_pos.extend(BIRD_PERCH_Z))
-                .with_scale(Vec3::splat(CELL_SIZE.x / BIRD_FRAME_PX as f32 * BIRD_WORLD_SCALE)),
+            Transform::from_translation(perch_pos.extend(BIRD_PERCH_Z)).with_scale(Vec3::splat(
+                CELL_SIZE.x / BIRD_FRAME_PX as f32 * BIRD_WORLD_SCALE,
+            )),
         ))
         .id();
     commands.entity(map_root).add_child(bird);

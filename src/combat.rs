@@ -1,5 +1,6 @@
 //! Общий пайплайн урона и смерти для сущностей с `Hp`.
 
+use avian2d::prelude::*;
 use bevy::prelude::*;
 use game_types::{DeathDrops, Hp, LookDirection, RelationClass, Relations, TamedBy, Vision};
 use rand::Rng;
@@ -29,6 +30,8 @@ use crate::resources::{
     effective_ai_status_between,
 };
 use crate::time_of_day::GameClock;
+use crate::physics::CombatHitbox;
+use crate::physics::COMBAT_GRAVITY;
 use crate::vision::can_see_point;
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -58,6 +61,8 @@ pub(crate) const DYNAMITE_FRAMES: usize = 6;
 const GROUNDED_ARROW_BASE_Z: f32 = 1.91;
 const GROUND_IMPACT_SPREAD: f32 = CELL_SIZE.x * 0.32;
 const ARROW_HIT_RADIUS: f32 = CELL_SIZE.x * 0.42;
+/// Радиус коллайдера снаряда (Avian), пиксели.
+const PROJECTILE_COLLIDER_RADIUS: f32 = 7.0;
 const LANCER_ATTACK_INCOMING_DAMAGE_MULTIPLIER: f32 = 1.25;
 const LANCER_DEFEND_INCOMING_DAMAGE_MULTIPLIER: f32 = 0.65;
 
@@ -141,6 +146,204 @@ pub fn update_projectile_velocity_cache(
     cache.velocities = next_velocities;
 }
 
+/// Начальная скорость для попадания в `end` за время `flight_secs` при постоянной `gravity` (ускорение по Y).
+fn ballistic_initial_velocity(start: Vec2, end: Vec2, flight_secs: f32, gravity: Vec2) -> Vec2 {
+    let t = flight_secs.max(0.001);
+    let g = gravity.y;
+    let delta = end - start;
+    let vx = delta.x / t;
+    let vy = (delta.y - 0.5 * g * t * t) / t;
+    Vec2::new(vx, vy)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_arrow_projectile(
+    commands: &mut Commands,
+    damage: &mut MessageWriter<DamageEvent>,
+    combat_assets: &CombatAssets,
+    tilemap: &TileMap,
+    npc_targets: &Query<(Entity, &PlayerId, &Transform), (With<Npc>, Without<ArrowProjectile>)>,
+    building_targets: &Query<
+        (Entity, &PlayerId, &Transform),
+        (With<Building>, Without<ArrowProjectile>),
+    >,
+    animal_targets: &Query<(Entity, &Transform, Option<&TamedBy>), (With<Animal>, Without<Npc>)>,
+    buildings_q: &Query<(), With<Building>>,
+    projectile_entity: Entity,
+    arrow: &ArrowProjectile,
+    impact_pos: Vec3,
+    velocity_dir: Vec2,
+    hit_target: bool,
+    // Прямой урон стрелой/огнём по сущности (не взрыв динамита).
+    arrow_damage_target: Option<Entity>,
+) {
+    let impact_kind = if matches!(
+        arrow.kind,
+        ArrowProjectileKind::Fire | ArrowProjectileKind::Dynamite
+    ) {
+        let mut rng = rand::rng();
+        let variant = match rng.random_range(0..3) {
+            0 => FireImpactVariant::Fire01,
+            1 => FireImpactVariant::Fire02,
+            _ => FireImpactVariant::Fire03,
+        };
+        ImpactFxKind::Fire(variant)
+    } else {
+        world_pos_to_cell(impact_pos.truncate())
+            .and_then(|cell| tilemap.get(cell))
+            .filter(|kind| matches!(kind, TileKind::Water))
+            .map(|_| ImpactFxKind::Water)
+            .unwrap_or(ImpactFxKind::Ground)
+    };
+
+    commands.spawn((
+        Name::new("ArrowImpactFx"),
+        SpriteFx::impact(match impact_kind {
+            ImpactFxKind::Ground => SpriteFxKind::GroundImpact,
+            ImpactFxKind::Water => SpriteFxKind::WaterSplash,
+            ImpactFxKind::Fire(variant) => SpriteFxKind::FireImpact(variant),
+        }),
+        Sprite {
+            image: match impact_kind {
+                ImpactFxKind::Ground => Handle::default(),
+                ImpactFxKind::Water => combat_assets.water_splash.clone(),
+                ImpactFxKind::Fire(FireImpactVariant::Fire01) => combat_assets.fire_01.clone(),
+                ImpactFxKind::Fire(FireImpactVariant::Fire02) => combat_assets.fire_02.clone(),
+                ImpactFxKind::Fire(FireImpactVariant::Fire03) => combat_assets.fire_03.clone(),
+            },
+            texture_atlas: match impact_kind {
+                ImpactFxKind::Ground => None,
+                ImpactFxKind::Water => Some(TextureAtlas {
+                    layout: combat_assets.water_splash_layout.clone(),
+                    index: 0,
+                }),
+                ImpactFxKind::Fire(FireImpactVariant::Fire01) => Some(TextureAtlas {
+                    layout: combat_assets.fire_01_layout.clone(),
+                    index: 0,
+                }),
+                ImpactFxKind::Fire(FireImpactVariant::Fire02) => Some(TextureAtlas {
+                    layout: combat_assets.fire_02_layout.clone(),
+                    index: 0,
+                }),
+                ImpactFxKind::Fire(FireImpactVariant::Fire03) => Some(TextureAtlas {
+                    layout: combat_assets.fire_03_layout.clone(),
+                    index: 0,
+                }),
+            },
+            color: if hit_target {
+                Color::srgba(1.0, 0.92, 0.68, 0.9)
+            } else if matches!(impact_kind, ImpactFxKind::Water) {
+                Color::WHITE
+            } else if matches!(impact_kind, ImpactFxKind::Fire(_)) {
+                Color::WHITE
+            } else {
+                Color::srgba(0.82, 0.74, 0.62, 0.72)
+            },
+            custom_size: Some(match impact_kind {
+                ImpactFxKind::Ground => Vec2::splat(IMPACT_FX_SIZE),
+                ImpactFxKind::Water => Vec2::splat(WATER_SPLASH_FX_SIZE),
+                ImpactFxKind::Fire(_) => Vec2::splat(FIRE_IMPACT_FX_SIZE),
+            }),
+            ..default()
+        },
+        YSort {
+            base_z: IMPACT_FX_BASE_Z,
+        },
+        Transform::from_translation(impact_pos),
+    ));
+
+    if !hit_target && !matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+        let mut rng = rand::rng();
+        let stuck_secs = rng.random_range(1.0..=2.0);
+        let ground_rotation = if velocity_dir.length_squared() > 0.0001 {
+            Quat::from_rotation_z(velocity_dir.y.atan2(velocity_dir.x))
+        } else {
+            Quat::IDENTITY
+        };
+        commands.spawn((
+            Name::new("GroundedArrow"),
+            SpriteFx::grounded_arrow(stuck_secs),
+            Sprite {
+                image: combat_assets.arrow.clone(),
+                custom_size: Some(Vec2::new(
+                    ARROW_PROJECTILE_WIDTH,
+                    ARROW_PROJECTILE_WIDTH * 0.42,
+                )),
+                ..default()
+            },
+            YSort {
+                base_z: GROUNDED_ARROW_BASE_Z,
+            },
+            Transform {
+                translation: impact_pos,
+                rotation: ground_rotation,
+                ..default()
+            },
+        ));
+    }
+
+    if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+        if let Some(impact_cell) = world_pos_to_cell(impact_pos.truncate()) {
+            for (target, target_owner, target_tf) in npc_targets.iter() {
+                let _ = target_owner;
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                    continue;
+                };
+                if let Some(amount) =
+                    dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                {
+                    damage.write(DamageEvent {
+                        source: arrow.source,
+                        target,
+                        amount,
+                    });
+                }
+            }
+            for (target, target_owner, target_tf) in building_targets.iter() {
+                let _ = target_owner;
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                    continue;
+                };
+                if let Some(amount) =
+                    dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                {
+                    damage.write(DamageEvent {
+                        source: arrow.source,
+                        target,
+                        amount,
+                    });
+                }
+            }
+            for (target, target_tf, tamed_by) in animal_targets.iter() {
+                let _ = tamed_by;
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                    continue;
+                };
+                if let Some(amount) =
+                    dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
+                {
+                    damage.write(DamageEvent {
+                        source: arrow.source,
+                        target,
+                        amount,
+                    });
+                }
+            }
+        }
+    } else if let Some(target) = arrow_damage_target {
+        if matches!(arrow.kind, ArrowProjectileKind::Fire) && buildings_q.get(target).is_ok() {
+            commands.entity(target).insert(BuildingBurning::new());
+        }
+        damage.write(DamageEvent {
+            source: arrow.source,
+            target,
+            amount: arrow.damage,
+        });
+    }
+
+    commands.entity(projectile_entity).despawn();
+}
+
 pub fn animate_arrow_projectiles(
     mut commands: Commands,
     time: Res<Time>,
@@ -148,7 +351,13 @@ pub fn animate_arrow_projectiles(
     combat_assets: Res<CombatAssets>,
     mut damage: MessageWriter<DamageEvent>,
     mut arrows: Query<
-        (Entity, &mut ArrowProjectile, &mut Transform, &mut Sprite),
+        (
+            Entity,
+            &mut ArrowProjectile,
+            &mut Transform,
+            &mut Sprite,
+            Option<&LinearVelocity>,
+        ),
         (Without<Npc>, Without<Building>, Without<Animal>),
     >,
     target_state: Query<(&Transform, &Hp), Without<ArrowProjectile>>,
@@ -160,27 +369,45 @@ pub fn animate_arrow_projectiles(
     >,
     animal_targets: Query<(Entity, &Transform, Option<&TamedBy>), (With<Animal>, Without<Npc>)>,
 ) {
-    for (entity, mut arrow, mut tf, mut sprite) in &mut arrows {
+    for (entity, mut arrow, mut tf, mut sprite, linvel) in &mut arrows {
         arrow.timer.tick(time.delta());
         let duration = arrow.timer.duration().as_secs_f32().max(f32::EPSILON);
         let t = (arrow.timer.elapsed_secs() / duration).clamp(0.0, 1.0);
-        let pos = arrow.start.lerp(arrow.end, t);
-        let arc = (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0) * arrow.arc_height;
-        tf.translation = Vec3::new(pos.x, pos.y + arc, pos.z + arc * 0.002);
 
-        if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
-            let frame = ((DYNAMITE_FRAMES - 1) as f32 * t).round() as usize;
-            sprite.image = combat_assets.dynamite.clone();
-            sprite.texture_atlas = Some(TextureAtlas {
-                layout: combat_assets.dynamite_layout.clone(),
-                index: frame.min(DYNAMITE_FRAMES - 1),
-            });
-        }
+        if linvel.is_some() {
+            if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+                let frame = ((DYNAMITE_FRAMES - 1) as f32 * t).round() as usize;
+                sprite.image = combat_assets.dynamite.clone();
+                sprite.texture_atlas = Some(TextureAtlas {
+                    layout: combat_assets.dynamite_layout.clone(),
+                    index: frame.min(DYNAMITE_FRAMES - 1),
+                });
+            }
+            if let Some(lv) = linvel {
+                let v = lv.0;
+                if v.length_squared() > 0.0001 {
+                    tf.rotation = Quat::from_rotation_z(v.y.atan2(v.x));
+                }
+            }
+        } else {
+            let pos = arrow.start.lerp(arrow.end, t);
+            let arc = (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0) * arrow.arc_height;
+            tf.translation = Vec3::new(pos.x, pos.y + arc, pos.z + arc * 0.002);
 
-        let velocity = arrow.end.truncate() - arrow.start.truncate();
-        if velocity.length_squared() > 0.0001 {
-            let angle = velocity.y.atan2(velocity.x);
-            tf.rotation = Quat::from_rotation_z(angle);
+            if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+                let frame = ((DYNAMITE_FRAMES - 1) as f32 * t).round() as usize;
+                sprite.image = combat_assets.dynamite.clone();
+                sprite.texture_atlas = Some(TextureAtlas {
+                    layout: combat_assets.dynamite_layout.clone(),
+                    index: frame.min(DYNAMITE_FRAMES - 1),
+                });
+            }
+
+            let velocity = arrow.end.truncate() - arrow.start.truncate();
+            if velocity.length_squared() > 0.0001 {
+                let angle = velocity.y.atan2(velocity.x);
+                tf.rotation = Quat::from_rotation_z(angle);
+            }
         }
 
         if arrow.timer.is_finished() {
@@ -198,182 +425,115 @@ pub fn animate_arrow_projectiles(
                 });
             let hit_target = impact_result.is_some();
             let impact_pos = impact_result.unwrap_or(arrow.fallback_end);
-            let impact_kind = if matches!(
-                arrow.kind,
-                ArrowProjectileKind::Fire | ArrowProjectileKind::Dynamite
-            ) {
-                let mut rng = rand::rng();
-                let variant = match rng.random_range(0..3) {
-                    0 => FireImpactVariant::Fire01,
-                    1 => FireImpactVariant::Fire02,
-                    _ => FireImpactVariant::Fire03,
+            let velocity_dir = match linvel {
+                Some(lv) if lv.0.length_squared() > 1e-8 => lv.0,
+                _ => arrow.end.truncate() - arrow.start.truncate(),
+            };
+            let arrow_damage_target =
+                if hit_target && !matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+                    Some(arrow.target)
+                } else {
+                    None
                 };
-                ImpactFxKind::Fire(variant)
+            finalize_arrow_projectile(
+                &mut commands,
+                &mut damage,
+                &combat_assets,
+                &tilemap,
+                &npc_targets,
+                &building_targets,
+                &animal_targets,
+                &buildings_q,
+                entity,
+                &arrow,
+                impact_pos,
+                velocity_dir,
+                hit_target,
+                arrow_damage_target,
+            );
+        }
+    }
+}
+
+/// Столкновения снарядов с боевыми хитбоксами (Avian): ранний взрыв/попадание.
+pub fn projectile_collision_outcomes(
+    mut commands: Commands,
+    mut collision_reader: MessageReader<CollisionStart>,
+    mut damage: MessageWriter<DamageEvent>,
+    tilemap: Res<TileMap>,
+    combat_assets: Res<CombatAssets>,
+    projectiles: Query<(Entity, &ArrowProjectile, &Transform, &LinearVelocity), With<ArrowProjectile>>,
+    hitboxes: Query<(), With<CombatHitbox>>,
+    hp_q: Query<&Hp>,
+    buildings_q: Query<(), With<Building>>,
+    npc_targets: Query<(Entity, &PlayerId, &Transform), (With<Npc>, Without<ArrowProjectile>)>,
+    building_targets: Query<
+        (Entity, &PlayerId, &Transform),
+        (With<Building>, Without<ArrowProjectile>),
+    >,
+    animal_targets: Query<(Entity, &Transform, Option<&TamedBy>), (With<Animal>, Without<Npc>)>,
+) {
+    for ev in collision_reader.read() {
+        let (proj_e, other) =
+            if projectiles.get(ev.collider1).is_ok() && hitboxes.get(ev.collider2).is_ok() {
+                (ev.collider1, ev.collider2)
+            } else if projectiles.get(ev.collider2).is_ok() && hitboxes.get(ev.collider1).is_ok() {
+                (ev.collider2, ev.collider1)
             } else {
-                world_pos_to_cell(impact_pos.truncate())
-                    .and_then(|cell| tilemap.get(cell))
-                    .filter(|kind| matches!(kind, TileKind::Water))
-                    .map(|_| ImpactFxKind::Water)
-                    .unwrap_or(ImpactFxKind::Ground)
+                continue;
             };
 
-            commands.spawn((
-                Name::new("ArrowImpactFx"),
-                SpriteFx::impact(match impact_kind {
-                    ImpactFxKind::Ground => SpriteFxKind::GroundImpact,
-                    ImpactFxKind::Water => SpriteFxKind::WaterSplash,
-                    ImpactFxKind::Fire(variant) => SpriteFxKind::FireImpact(variant),
-                }),
-                Sprite {
-                    image: match impact_kind {
-                        ImpactFxKind::Ground => Handle::default(),
-                        ImpactFxKind::Water => combat_assets.water_splash.clone(),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire01) => {
-                            combat_assets.fire_01.clone()
-                        }
-                        ImpactFxKind::Fire(FireImpactVariant::Fire02) => {
-                            combat_assets.fire_02.clone()
-                        }
-                        ImpactFxKind::Fire(FireImpactVariant::Fire03) => {
-                            combat_assets.fire_03.clone()
-                        }
-                    },
-                    texture_atlas: match impact_kind {
-                        ImpactFxKind::Ground => None,
-                        ImpactFxKind::Water => Some(TextureAtlas {
-                            layout: combat_assets.water_splash_layout.clone(),
-                            index: 0,
-                        }),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire01) => Some(TextureAtlas {
-                            layout: combat_assets.fire_01_layout.clone(),
-                            index: 0,
-                        }),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire02) => Some(TextureAtlas {
-                            layout: combat_assets.fire_02_layout.clone(),
-                            index: 0,
-                        }),
-                        ImpactFxKind::Fire(FireImpactVariant::Fire03) => Some(TextureAtlas {
-                            layout: combat_assets.fire_03_layout.clone(),
-                            index: 0,
-                        }),
-                    },
-                    color: if hit_target {
-                        Color::srgba(1.0, 0.92, 0.68, 0.9)
-                    } else if matches!(impact_kind, ImpactFxKind::Water) {
-                        Color::WHITE
-                    } else if matches!(impact_kind, ImpactFxKind::Fire(_)) {
-                        Color::WHITE
-                    } else {
-                        Color::srgba(0.82, 0.74, 0.62, 0.72)
-                    },
-                    custom_size: Some(match impact_kind {
-                        ImpactFxKind::Ground => Vec2::splat(IMPACT_FX_SIZE),
-                        ImpactFxKind::Water => Vec2::splat(WATER_SPLASH_FX_SIZE),
-                        ImpactFxKind::Fire(_) => Vec2::splat(FIRE_IMPACT_FX_SIZE),
-                    }),
-                    ..default()
-                },
-                YSort {
-                    base_z: IMPACT_FX_BASE_Z,
-                },
-                Transform::from_translation(impact_pos),
-            ));
-
-            if !hit_target && !matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
-                let mut rng = rand::rng();
-                let stuck_secs = rng.random_range(1.0..=2.0);
-                let ground_rotation = if velocity.length_squared() > 0.0001 {
-                    Quat::from_rotation_z(velocity.y.atan2(velocity.x))
-                } else {
-                    Quat::IDENTITY
-                };
-                commands.spawn((
-                    Name::new("GroundedArrow"),
-                    SpriteFx::grounded_arrow(stuck_secs),
-                    Sprite {
-                        image: combat_assets.arrow.clone(),
-                        custom_size: Some(Vec2::new(
-                            ARROW_PROJECTILE_WIDTH,
-                            ARROW_PROJECTILE_WIDTH * 0.42,
-                        )),
-                        ..default()
-                    },
-                    YSort {
-                        base_z: GROUNDED_ARROW_BASE_Z,
-                    },
-                    Transform {
-                        translation: impact_pos,
-                        rotation: ground_rotation,
-                        ..default()
-                    },
-                ));
-            }
-
-            if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
-                if let Some(impact_cell) = world_pos_to_cell(impact_pos.truncate()) {
-                    for (target, target_owner, target_tf) in &npc_targets {
-                        let _ = target_owner;
-                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
-                        else {
-                            continue;
-                        };
-                        if let Some(amount) =
-                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
-                        {
-                            damage.write(DamageEvent {
-                                source: arrow.source,
-                                target,
-                                amount,
-                            });
-                        }
-                    }
-                    for (target, target_owner, target_tf) in &building_targets {
-                        let _ = target_owner;
-                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
-                        else {
-                            continue;
-                        };
-                        if let Some(amount) =
-                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
-                        {
-                            damage.write(DamageEvent {
-                                source: arrow.source,
-                                target,
-                                amount,
-                            });
-                        }
-                    }
-                    for (target, target_tf, tamed_by) in &animal_targets {
-                        let _ = tamed_by;
-                        let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate())
-                        else {
-                            continue;
-                        };
-                        if let Some(amount) =
-                            dynamite_damage_at_cell_distance(arrow.damage, impact_cell, target_cell)
-                        {
-                            damage.write(DamageEvent {
-                                source: arrow.source,
-                                target,
-                                amount,
-                            });
-                        }
-                    }
-                }
-            } else if hit_target {
-                if matches!(arrow.kind, ArrowProjectileKind::Fire)
-                    && buildings_q.get(arrow.target).is_ok()
-                {
-                    commands.entity(arrow.target).insert(BuildingBurning::new());
-                }
-                damage.write(DamageEvent {
-                    source: arrow.source,
-                    target: arrow.target,
-                    amount: arrow.damage,
-                });
-            }
-            commands.entity(entity).despawn();
+        let Ok((_, arrow, tf, lv)) = projectiles.get(proj_e) else {
+            continue;
+        };
+        if arrow.source == Some(other) {
+            continue;
         }
+        if hp_q.get(other).is_err() {
+            continue;
+        }
+
+        let impact_pos = tf.translation;
+        let velocity_dir = lv.0;
+        let hit_target = true;
+
+        if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
+            finalize_arrow_projectile(
+                &mut commands,
+                &mut damage,
+                &combat_assets,
+                &tilemap,
+                &npc_targets,
+                &building_targets,
+                &animal_targets,
+                &buildings_q,
+                proj_e,
+                arrow,
+                impact_pos,
+                velocity_dir,
+                hit_target,
+                None,
+            );
+            continue;
+        }
+
+        let arrow_damage_target = Some(other);
+        finalize_arrow_projectile(
+            &mut commands,
+            &mut damage,
+            &combat_assets,
+            &tilemap,
+            &npc_targets,
+            &building_targets,
+            &animal_targets,
+            &buildings_q,
+            proj_e,
+            arrow,
+            impact_pos,
+            velocity_dir,
+            hit_target,
+            arrow_damage_target,
+        );
     }
 }
 
@@ -997,6 +1157,12 @@ pub fn release_pending_tnt_throws(
         } else {
             Quat::IDENTITY
         };
+        let v0 = ballistic_initial_velocity(
+            start.truncate(),
+            pending.end.truncate(),
+            flight_secs,
+            COMBAT_GRAVITY,
+        );
         let projectile = commands
             .spawn((
                 Name::new("DynamiteProjectile"),
@@ -1017,6 +1183,12 @@ pub fn release_pending_tnt_throws(
                     rotation,
                     ..default()
                 },
+                RigidBody::Dynamic,
+                Collider::circle(PROJECTILE_COLLIDER_RADIUS),
+                CollisionEventsEnabled,
+                LinearVelocity(v0),
+                SweptCcd::default(),
+                LockedAxes::ROTATION_LOCKED,
                 ArrowProjectile {
                     source: Some(entity),
                     target: pending.target,
@@ -1168,6 +1340,12 @@ pub fn npc_ranged_attack_targets(
                 } else {
                     Quat::IDENTITY
                 };
+                let v0 = ballistic_initial_velocity(
+                    start.truncate(),
+                    tracked_end.truncate(),
+                    flight_secs,
+                    COMBAT_GRAVITY,
+                );
                 let arrow_entity = commands
                     .spawn((
                         Name::new("ArrowProjectile"),
@@ -1187,6 +1365,12 @@ pub fn npc_ranged_attack_targets(
                             rotation,
                             ..default()
                         },
+                        RigidBody::Dynamic,
+                        Collider::circle(PROJECTILE_COLLIDER_RADIUS),
+                        CollisionEventsEnabled,
+                        LinearVelocity(v0),
+                        SweptCcd::default(),
+                        LockedAxes::ROTATION_LOCKED,
                         ArrowProjectile {
                             source: Some(npc_entity),
                             target,

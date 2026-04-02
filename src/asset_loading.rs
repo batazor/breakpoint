@@ -168,7 +168,12 @@ const WORLD_ITEM_IMAGE_PATHS: &[&str] = &[
 ];
 
 const CROP_IMAGE_PATHS: &[&str] = &["farming/crops_dense_fall_48x48.png"];
-const TERRAIN_IMAGE_PATHS: &[&str] = &["terrain/roguelikeSheet_transparent.png"];
+const TERRAIN_IMAGE_PATHS: &[&str] = &[
+    "terrain/roguelikeSheet_transparent.png",
+    "terrain/tinywar/Water_Background_color.png",
+    "terrain/tinywar/Water_Foam.png",
+    "terrain/tinywar/Tilemap_color3.png",
+];
 
 const GOLD_IMAGE_PATHS: &[&str] = &[
     "gold/Gold Stone 1.png",
@@ -218,6 +223,10 @@ struct LoadingPercentText;
 pub struct UiAssetCollection {
     #[asset(path = "fonts/Roboto.ttf")]
     pub font: Handle<Font>,
+    #[asset(path = "fonts/FiraSans-Bold.ttf")]
+    pub font_display: Handle<Font>,
+    #[asset(path = "fonts/FiraMono-Medium.ttf")]
+    pub font_mono: Handle<Font>,
     #[asset(path = "ui/tiny_swords/Banner_Connection_Left.png")]
     pub ui_banner_connection_left: Handle<Image>,
     #[asset(path = "ui/tiny_swords/Banner_Connection_Down.png")]
@@ -444,6 +453,12 @@ pub struct CropImageCollection {
 pub struct TerrainImageCollection {
     #[asset(path = "terrain/roguelikeSheet_transparent.png")]
     pub texture: Handle<Image>,
+    #[asset(path = "terrain/tinywar/Water_Background_color.png")]
+    pub tinywar_water: Handle<Image>,
+    #[asset(path = "terrain/tinywar/Water_Foam.png")]
+    pub tinywar_foam: Handle<Image>,
+    #[asset(path = "terrain/tinywar/Tilemap_color3.png")]
+    pub tinywar_shore_tiles: Handle<Image>,
 }
 
 #[derive(AssetCollection, Resource)]
@@ -517,6 +532,8 @@ pub fn merge_loaded_asset_resources(
     // --- UiAssets ---
     commands.insert_resource(UiAssets {
         font: ui.font.clone(),
+        font_display: ui.font_display.clone(),
+        font_mono: ui.font_mono.clone(),
         ui_banner_connection_left: ui.ui_banner_connection_left.clone(),
         ui_banner_connection_down: ui.ui_banner_connection_down.clone(),
         ui_button_blue: ui.ui_button_blue.clone(),
@@ -751,6 +768,16 @@ pub fn merge_loaded_asset_resources(
         tile_size,
         spacing,
         world_scale: KENNEY_WORLD_SCALE,
+        tinywar_water_texture: terrain.tinywar_water.clone(),
+        tinywar_foam_texture: terrain.tinywar_foam.clone(),
+        tinywar_foam_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
+            UVec2::splat(192),
+            16,
+            1,
+            None,
+            None,
+        )),
+        tinywar_shore_texture: terrain.tinywar_shore_tiles.clone(),
     });
     commands.insert_resource(TerrainTextureFilterApplied::default());
 
@@ -973,7 +1000,10 @@ impl Plugin for AssetLoadingPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
             .add_systems(OnEnter(AppState::AssetLoading), setup_loading_screen)
-            .add_systems(Update, update_loading_screen.run_if(in_state(AppState::AssetLoading)))
+            .add_systems(
+                Update,
+                update_loading_screen.run_if(in_state(AppState::AssetLoading)),
+            )
             .add_systems(
                 OnExit(AppState::AssetLoading),
                 (merge_loaded_asset_resources, cleanup_loading_screen).chain(),

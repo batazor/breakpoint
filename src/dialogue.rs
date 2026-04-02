@@ -1,11 +1,12 @@
 use bevy::prelude::*;
 use bevy_yarnspinner::prelude::*;
-use bevy_yarnspinner_example_dialogue_view::prelude::*;
 use bevy_yarnspinner_example_dialogue_view::UiRootNode;
+use bevy_yarnspinner_example_dialogue_view::prelude::*;
 
 use crate::{
     hud::SelectedActor,
     npcs::{Npc, NpcAge, NpcKind, NpcMemoryEvent, NpcMemoryKind, NpcMemorySource, NpcRole},
+    quests::{QuestId, QuestOfferRequested},
     resources::{Faction, Player, PlayerId},
 };
 
@@ -49,7 +50,27 @@ fn spawn_dialogue_runner(
     project: Res<YarnProject>,
     mut runner_res: ResMut<NpcDialogueRunner>,
 ) {
-    let runner = project.create_dialogue_runner(&mut commands);
+    let offer_first_upgrade_quest = commands.register_system(
+        |_: In<()>,
+         selected: Res<SelectedActor>,
+         npc_q: Query<&PlayerId, With<Npc>>,
+         mut requests: MessageWriter<QuestOfferRequested>| {
+            let Some(actor) = selected.0 else {
+                return;
+            };
+            let Ok(owner) = npc_q.get(actor) else {
+                return;
+            };
+            requests.write(QuestOfferRequested {
+                owner: *owner,
+                quest_id: QuestId::FirstUpgrade,
+            });
+        },
+    );
+    let mut runner = project.build_dialogue_runner(&mut commands).build();
+    runner
+        .commands_mut()
+        .add_command("offer_first_upgrade_quest", offer_first_upgrade_quest);
     let entity = commands
         .spawn((Name::new("NpcDialogueRunner"), runner))
         .id();

@@ -9,7 +9,7 @@ use bevy::{
 };
 
 use crate::{
-    hud::HudPointerBlock,
+    hud::{GamePaused, HudPointerBlock},
     map::{HoveredCell, cell_center_local, map_half_extent, map_world_size},
 };
 
@@ -29,6 +29,7 @@ pub fn map_camera_navigate(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
+    paused: Res<GamePaused>,
     hud_block: Res<HudPointerBlock>,
     motion: Res<AccumulatedMouseMotion>,
     hovered: Res<HoveredCell>,
@@ -47,6 +48,9 @@ pub fn map_camera_navigate(
     let Ok(window) = windows.single() else {
         return;
     };
+    if paused.0 {
+        return;
+    }
     let cursor = window.cursor_position();
 
     let Ok((mut transform, mut projection, camera, global, mut nav)) = q.single_mut() else {

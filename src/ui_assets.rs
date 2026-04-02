@@ -1,8 +1,24 @@
 use bevy::prelude::*;
 
+/// Единая шкала Lunex / главное меню: display (заголовки и подписи кнопок), stats (цифры ресурсов),
+/// time (моноширинный таймер), hint (короткие подсказки).
+pub mod ui_type {
+    pub const DISPLAY_PX: f32 = 24.0;
+    pub const STAT_PX: f32 = 26.0;
+    pub const TIME_PX: f32 = 28.0;
+    pub const HINT_PX: f32 = 14.0;
+    pub const PANEL_TITLE_PX: f32 = 20.0;
+    pub const PANEL_BODY_PX: f32 = 17.0;
+    pub const PAUSE_TITLE_PX: f32 = 36.0;
+}
+
 /// Путь к шрифту HUD (дублируется в `asset_loading::UiAssetCollection`).
 #[allow(dead_code)]
 pub const UI_FONT_PATH: &str = "fonts/Roboto.ttf";
+#[allow(dead_code)]
+pub const UI_FONT_DISPLAY_PATH: &str = "fonts/FiraSans-Bold.ttf";
+#[allow(dead_code)]
+pub const UI_FONT_MONO_PATH: &str = "fonts/FiraMono-Medium.ttf";
 
 /// 9-slice: кнопки и ленты **192×64** (три колонки по 64px).
 pub fn ts_slicer_3slides_192x64() -> TextureSlicer {
@@ -48,6 +64,8 @@ pub fn ts_slicer_banner_connection_down() -> TextureSlicer {
 #[derive(Resource, Clone)]
 pub struct UiAssets {
     pub font: Handle<Font>,
+    pub font_display: Handle<Font>,
+    pub font_mono: Handle<Font>,
     pub ui_banner_connection_left: Handle<Image>,
     /// Нижний баннер и узкая синяя лента — под будущие акценты в HUD.
     #[allow(dead_code)]

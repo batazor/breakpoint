@@ -6,38 +6,40 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
 use game_types::{GameBalance, Hp, Relations};
 use serde::{Deserialize, Serialize};
 use sheep::MoverOccupancy;
 
 use crate::buildings::{
-    Building, BuildingFootprint, BuildingKind, BuildingLevel, HouseVariant, spawn_completed_building,
+    Building, BuildingFootprint, BuildingKind, BuildingLevel, HouseVariant,
+    spawn_completed_building,
 };
 use crate::bushes::{Bush, BushVariant, spawn_saved_bush};
 use crate::cats::{Cat, CatAssets, spawn_cat};
 use crate::ducks::{Duck, DuckDrift, spawn_saved_duck};
 use crate::farming::{CropKind, CropPlot, spawn_saved_crop_plot};
 use crate::gatherables::{FoodSource, GoldSource, StoneSource, WoodSource};
-use crate::gold::{GoldMine, GoldMineState, GoldNode, GoldVariant, spawn_saved_gold, spawn_saved_gold_mine};
+use crate::gold::{
+    GoldMine, GoldMineState, GoldNode, GoldVariant, spawn_saved_gold, spawn_saved_gold_mine,
+};
 use crate::hud::LocalPlayerId;
 use crate::inventory::{EquippedTool, Inventory, ItemKind, ItemStack, WorldItem, spawn_world_item};
-use crate::map::{MapRootEntity, PendingTilemapOverride, TileMap, GRID_CELLS, world_pos_to_cell};
+use crate::map::{GRID_CELLS, MapRootEntity, PendingTilemapOverride, TileMap, world_pos_to_cell};
 use crate::map_procgen::MapGenConfig;
 use crate::match_setup::MatchSetup;
-use crate::npcs::{
-    MapCell, Npc, NpcAssets, NpcBuildPower, NpcKind, NpcRole, NpcSkills, spawn_npc,
-};
-use crate::rocks::{Rock, RockVariant, spawn_saved_rock};
+use crate::npcs::{MapCell, Npc, NpcAssets, NpcBuildPower, NpcKind, NpcRole, NpcSkills, spawn_npc};
+use crate::quests::QuestJournal;
 use crate::resources::{
     Faction, FactionDiplomacy, FactionKind, FactionPower, Player, PlayerId, Stockpile,
 };
+use crate::rocks::{Rock, RockVariant, spawn_saved_rock};
 use crate::start_menu::StartMenuState;
 use crate::time_of_day::{GameClock, GameSpeedPreset};
 use crate::trees::{Tree, TreeVariant, spawn_saved_tree};
 
-pub const SAVE_VERSION: u32 = 2;
+pub const SAVE_VERSION: u32 = 3;
 pub const SAVE_FILE_NAME: &str = "breakpoint_skirmish.ron";
 
 #[derive(Resource, Default, Clone)]
@@ -51,7 +53,13 @@ pub struct SaveCaptureQueries<'w, 's> {
     pub players: Query<
         'w,
         's,
-        (&'static PlayerId, &'static Faction, &'static Stockpile, &'static FactionDiplomacy, &'static FactionPower),
+        (
+            &'static PlayerId,
+            &'static Faction,
+            &'static Stockpile,
+            &'static FactionDiplomacy,
+            &'static FactionPower,
+        ),
         With<Player>,
     >,
     pub buildings: Query<
@@ -84,10 +92,22 @@ pub struct SaveCaptureQueries<'w, 's> {
         With<Npc>,
     >,
     pub equipped: Query<'w, 's, &'static EquippedTool>,
-    pub building_footprints: Query<'w, 's, (Entity, &'static Building, &'static BuildingFootprint), With<Building>>,
+    pub building_footprints:
+        Query<'w, 's, (Entity, &'static Building, &'static BuildingFootprint), With<Building>>,
     pub world_items: Query<'w, 's, (&'static ItemStack, &'static Transform), With<WorldItem>>,
-    pub gold_nodes: Query<'w, 's, (&'static GoldNode, &'static GoldSource, &'static Transform), With<GoldNode>>,
-    pub gold_mines: Query<'w, 's, (&'static GoldMine, &'static GoldSource, &'static Hp, &'static Transform), With<GoldMine>>,
+    pub gold_nodes:
+        Query<'w, 's, (&'static GoldNode, &'static GoldSource, &'static Transform), With<GoldNode>>,
+    pub gold_mines: Query<
+        'w,
+        's,
+        (
+            &'static GoldMine,
+            &'static GoldSource,
+            &'static Hp,
+            &'static Transform,
+        ),
+        With<GoldMine>,
+    >,
     pub trees: Query<'w, 's, (&'static Tree, &'static WoodSource, &'static Transform), With<Tree>>,
     pub rocks: Query<'w, 's, (&'static Rock, &'static StoneSource, &'static Transform), With<Rock>>,
     pub bushes: Query<'w, 's, (&'static Bush, &'static WoodSource, &'static Transform), With<Bush>>,
@@ -113,6 +133,7 @@ pub struct SavedGlobalState {
     pub selected_player_id: u32,
     pub open_diplomacy_on_start: bool,
     pub match_setup: MatchSetup,
+    pub quest_journal: QuestJournal,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -311,10 +332,7 @@ fn validate_save(save: &SaveGameV2) -> Result<(), String> {
     if tilemap.width != GRID_CELLS.x || tilemap.height != GRID_CELLS.y {
         return Err(format!(
             "tilemap size {}x{} != expected {}x{}",
-            tilemap.width,
-            tilemap.height,
-            GRID_CELLS.x,
-            GRID_CELLS.y
+            tilemap.width, tilemap.height, GRID_CELLS.x, GRID_CELLS.y
         ));
     }
     let expected = (tilemap.width * tilemap.height) as usize;
@@ -408,7 +426,8 @@ fn write_save_to_path(save: &SaveGameV2, path: &Path) -> Result<(), String> {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let tmp_path = path.with_extension(format!("ron.tmp-{}-{suffix}", std::process::id()));
-    let mut file = fs::File::create(&tmp_path).map_err(|e| format!("create {:?}: {e}", tmp_path))?;
+    let mut file =
+        fs::File::create(&tmp_path).map_err(|e| format!("create {:?}: {e}", tmp_path))?;
     file.write_all(body.as_bytes())
         .map_err(|e| format!("write {:?}: {e}", tmp_path))?;
     file.sync_all()
@@ -433,6 +452,7 @@ fn capture_globals(
     local_player_id: u32,
     menu: &StartMenuState,
     match_setup: &MatchSetup,
+    quest_journal: &QuestJournal,
 ) -> SavedGlobalState {
     SavedGlobalState {
         map_gen: map_gen.clone(),
@@ -442,19 +462,26 @@ fn capture_globals(
         selected_player_id: menu.selected_player.0,
         open_diplomacy_on_start: menu.open_diplomacy_on_start,
         match_setup: match_setup.clone(),
+        quest_journal: quest_journal.clone(),
     }
 }
 
 fn capture_players(
-    players: &Query<(&PlayerId, &Faction, &Stockpile, &FactionDiplomacy, &FactionPower), With<Player>>,
+    players: &Query<
+        (
+            &PlayerId,
+            &Faction,
+            &Stockpile,
+            &FactionDiplomacy,
+            &FactionPower,
+        ),
+        With<Player>,
+    >,
 ) -> Vec<SavedPlayerSnapshot> {
     let mut player_snaps = Vec::new();
     for (pid, faction, stock, dip, pow) in players.iter() {
-        let diplomacy_scores: Vec<(u32, i16)> = dip
-            .scores
-            .iter()
-            .map(|(&PlayerId(o), &s)| (o, s))
-            .collect();
+        let diplomacy_scores: Vec<(u32, i16)> =
+            dip.scores.iter().map(|(&PlayerId(o), &s)| (o, s)).collect();
         player_snaps.push(SavedPlayerSnapshot {
             player_id: pid.0,
             faction_name: faction.name.clone(),
@@ -524,12 +551,7 @@ fn capture_world(
 
     let mut npc_rows: Vec<_> = npcs.iter().collect();
     npc_rows.sort_by(|a, b| {
-        (a.1 .0, a.4 .0.x, a.4 .0.y, a.0.to_bits()).cmp(&(
-            b.1 .0,
-            b.4 .0.x,
-            b.4 .0.y,
-            b.0.to_bits(),
-        ))
+        (a.1.0, a.4.0.x, a.4.0.y, a.0.to_bits()).cmp(&(b.1.0, b.4.0.x, b.4.0.y, b.0.to_bits()))
     });
 
     let mut entity_to_idx: HashMap<Entity, usize> = HashMap::new();
@@ -649,10 +671,13 @@ fn capture_world(
         .iter()
         .map(|crop| {
             let planted_in_garden_origin = crop.planted_in_garden.and_then(|entity| {
-                building_footprints.get(entity).ok().and_then(|(_, building, footprint)| {
-                    (building.kind == BuildingKind::Garden)
-                        .then_some([footprint.origin.x, footprint.origin.y])
-                })
+                building_footprints
+                    .get(entity)
+                    .ok()
+                    .and_then(|(_, building, footprint)| {
+                        (building.kind == BuildingKind::Garden)
+                            .then_some([footprint.origin.x, footprint.origin.y])
+                    })
             });
             SavedCropSnapshot {
                 owner: crop.owner.map(|owner| owner.0),
@@ -718,7 +743,7 @@ fn spawn_index_for_saved_npc(kind: NpcKind, role: NpcRole, fallback: usize) -> u
     }
 }
 
-fn capture_save_snapshot(
+pub(crate) fn capture_save_snapshot(
     tilemap: &TileMap,
     map_gen: &MapGenConfig,
     clock: &GameClock,
@@ -726,7 +751,17 @@ fn capture_save_snapshot(
     local_player_id: u32,
     menu: &StartMenuState,
     match_setup: &MatchSetup,
-    players: &Query<(&PlayerId, &Faction, &Stockpile, &FactionDiplomacy, &FactionPower), With<Player>>,
+    quest_journal: &QuestJournal,
+    players: &Query<
+        (
+            &PlayerId,
+            &Faction,
+            &Stockpile,
+            &FactionDiplomacy,
+            &FactionPower,
+        ),
+        With<Player>,
+    >,
     buildings: &Query<
         (
             Entity,
@@ -766,7 +801,15 @@ fn capture_save_snapshot(
 ) -> SaveGameV2 {
     SaveGameV2 {
         version: SAVE_VERSION,
-        globals: capture_globals(map_gen, clock, game_speed, local_player_id, menu, match_setup),
+        globals: capture_globals(
+            map_gen,
+            clock,
+            game_speed,
+            local_player_id,
+            menu,
+            match_setup,
+            quest_journal,
+        ),
         players: capture_players(players),
         world: capture_world(
             tilemap,
@@ -797,6 +840,7 @@ pub fn save_game_hotkey(
     local: Res<LocalPlayerId>,
     menu: Res<StartMenuState>,
     match_setup: Res<MatchSetup>,
+    quest_journal: Res<QuestJournal>,
     queries: SaveCaptureQueries,
 ) {
     if !keys.just_pressed(KeyCode::F5) {
@@ -810,6 +854,7 @@ pub fn save_game_hotkey(
         local.0,
         &menu,
         &match_setup,
+        &quest_journal,
         &queries.players,
         &queries.buildings,
         &queries.house_variants,
@@ -837,10 +882,7 @@ pub fn sync_tilemap_override_from_pending_payload(
     payload: Res<PendingSavePayload>,
     mut over: ResMut<PendingTilemapOverride>,
 ) {
-    over.0 = payload
-        .0
-        .as_ref()
-        .map(|save| save.world.tilemap.clone());
+    over.0 = payload.0.as_ref().map(|save| save.world.tilemap.clone());
 }
 
 pub fn apply_pending_save_globals(
@@ -850,6 +892,7 @@ pub fn apply_pending_save_globals(
     mut game_speed: ResMut<GameSpeedPreset>,
     mut local: ResMut<LocalPlayerId>,
     mut menu: ResMut<StartMenuState>,
+    mut quest_journal: ResMut<QuestJournal>,
     mut commands: Commands,
 ) {
     let Some(save) = payload.0.as_ref() else {
@@ -861,6 +904,7 @@ pub fn apply_pending_save_globals(
     local.0 = save.globals.local_player_id;
     menu.selected_player = PlayerId(save.globals.selected_player_id);
     menu.open_diplomacy_on_start = save.globals.open_diplomacy_on_start;
+    *quest_journal = save.globals.quest_journal.clone();
     commands.insert_resource(save.globals.match_setup.clone());
 }
 
@@ -1139,7 +1183,9 @@ pub fn restore_saved_world_finalize_phase(
                 &cat_assets,
                 IVec2::new(cat.cell[0], cat.cell[1]),
             );
-            commands.entity(entity).insert(Hp::new(cat.hp_current, cat.hp_current.max(1)));
+            commands
+                .entity(entity)
+                .insert(Hp::new(cat.hp_current, cat.hp_current.max(1)));
         }
     }
 }
@@ -1183,10 +1229,11 @@ mod tests {
                         player_id: PlayerId(0),
                         faction_name: "Iron Banner".to_string(),
                         kind: FactionKind::Human,
-                        building_summary: vec!["Castle".to_string()],
-                        unit_summary: vec!["Pawn x2".to_string()],
+                        building_summary: vec![],
+                        unit_summary: vec!["Pawn".to_string()],
                     }],
                 },
+                quest_journal: QuestJournal::default(),
             },
             players: vec![SavedPlayerSnapshot {
                 player_id: 0,
@@ -1325,7 +1372,10 @@ mod tests {
         assert_eq!(loaded.world.npcs.len(), 1);
         assert_eq!(loaded.world.npcs[0].kind, NpcKind::Pawn);
         assert_eq!(loaded.world.npcs[0].role, NpcRole::Builder);
-        assert_eq!(loaded.world.npcs[0].inventory.equipped, Some(ItemKind::Hammer));
+        assert_eq!(
+            loaded.world.npcs[0].inventory.equipped,
+            Some(ItemKind::Hammer)
+        );
         assert_eq!(loaded.world.gold_mines[0].state, GoldMineState::Active);
         assert_eq!(loaded.world.crops[0].crop, CropKind::Carrot);
         assert_eq!(loaded.world.ducks[0].food_left, 2);
@@ -1353,9 +1403,11 @@ mod tests {
     #[test]
     fn validate_save_rejects_invalid_relation_edge() {
         let mut save = sample_save();
-        save.world
-            .npc_relation_edges
-            .push(NpcRelationEdge { from: 0, to: 9, score: 10 });
+        save.world.npc_relation_edges.push(NpcRelationEdge {
+            from: 0,
+            to: 9,
+            score: 10,
+        });
 
         let err = validate_save(&save).expect_err("invalid edge should be rejected");
         assert!(err.contains("npc relation edge"));

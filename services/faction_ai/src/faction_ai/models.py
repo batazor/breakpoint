@@ -184,3 +184,14 @@ class DescriptionRequest(BaseModel):
 class DescriptionResponse(BaseModel):
     description: str
     model: str
+
+
+class DescriptionStreamDelta(BaseModel):
+    event: Literal["delta"] = "delta"
+    delta: str
+
+
+class DescriptionStreamFinal(BaseModel):
+    event: Literal["final"] = "final"
+    description: str
+    model: str

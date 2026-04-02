@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import os
+import re
 from threading import Lock
 from pathlib import Path
+from typing import Iterator
 
-from .models import DescriptionRequest, DescriptionResponse
+from .models import DescriptionRequest, DescriptionResponse, DescriptionStreamDelta, DescriptionStreamFinal
 
 DEFAULT_MODEL_REPO = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
 DEFAULT_MODEL_FILE = "qwen2.5-0.5b-instruct-q5_k_m.gguf"
 DEFAULT_SYSTEM_PROMPT = (
-    "You write compact in-game descriptions for factions and NPCs. "
-    "Base the text on the supplied stats, traits, relationships, and event history. "
-    "Stay grounded in the input, avoid inventing facts, and write in a vivid but concise style."
+    "Ты пишешь короткие внутриигровые описания для фракций и NPC. "
+    "Опирайся на переданные характеристики, черты, отношения и историю событий. "
+    "Не выдумывай факты, оставайся в рамках входных данных и отвечай только на русском языке. "
+    "Пиши образно, но лаконично."
 )
+_MORPH = None
+_BAD_TERMINAL_POS = {"CONJ", "PREP", "PRCL", "INTJ"}
+_SENTENCE_END_RE = re.compile(r"[.!?…]+(?:[\"»”']|\)|\])?$")
+_LAST_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё-]+", re.UNICODE)
 
 
 class DescriptionModelUnavailable(RuntimeError):
@@ -41,8 +48,35 @@ class DescriptionGenerator:
             top_p=0.9,
             stop=["<|im_end|>"],
         )
-        description = completion["choices"][0]["text"].strip()
+        description = _postprocess_description(completion["choices"][0]["text"])
         return DescriptionResponse(description=description, model=self.model_id)
+
+    def stream_describe(self, request: DescriptionRequest) -> Iterator[str]:
+        model = self._ensure_model_loaded()
+        prompt = self._build_user_prompt(request)
+        raw_text = ""
+        stream = model(
+            _chatml_prompt(DEFAULT_SYSTEM_PROMPT, prompt),
+            max_tokens=request.max_new_tokens,
+            temperature=0.8,
+            top_p=0.9,
+            stop=["<|im_end|>"],
+            stream=True,
+        )
+        for chunk in stream:
+            delta = chunk["choices"][0]["text"]
+            if not delta:
+                continue
+            raw_text += delta
+            yield DescriptionStreamDelta(delta=delta).model_dump_json() + "\n"
+
+        yield (
+            DescriptionStreamFinal(
+                description=_postprocess_description(raw_text),
+                model=self.model_id,
+            ).model_dump_json()
+            + "\n"
+        )
 
     def is_loaded(self) -> bool:
         return self._model is not None
@@ -90,35 +124,37 @@ class DescriptionGenerator:
 
     def _build_user_prompt(self, request: DescriptionRequest) -> str:
         style_line = {
-            "brief": "Write 2-3 sentences.",
-            "flavor": "Write one short atmospheric paragraph.",
-            "report": "Write a concise report-style paragraph.",
+            "brief": "Напиши 2-3 предложения на русском языке.",
+            "flavor": "Напиши один короткий атмосферный абзац на русском языке.",
+            "report": "Напиши один короткий абзац в стиле сухого отчёта на русском языке.",
         }[request.writing_style]
         lines = [
-            f"Subject type: {request.subject_type}",
-            f"Subject name: {request.subject_name}",
+            f"Тип субъекта: {request.subject_type}",
+            f"Имя субъекта: {request.subject_name}",
         ]
         if request.faction_name:
-            lines.append(f"Faction name: {request.faction_name}")
+            lines.append(f"Название фракции: {request.faction_name}")
         if request.faction_kind:
-            lines.append(f"Faction kind: {request.faction_kind}")
+            lines.append(f"Тип фракции: {request.faction_kind}")
         if request.traits:
-            lines.append(f"Traits: {', '.join(request.traits)}")
+            lines.append(f"Черты: {', '.join(request.traits)}")
         if request.stats:
-            lines.append("Stats:")
+            lines.append("Характеристики:")
             for key, value in sorted(request.stats.items()):
                 lines.append(f"- {key}: {value}")
         if request.relationships:
-            lines.append("Relationships:")
+            lines.append("Отношения:")
             for key, value in sorted(request.relationships.items()):
                 lines.append(f"- {key}: {value}")
         if request.history_events:
-            lines.append("History:")
+            lines.append("История:")
             for event in request.history_events:
-                tick_label = f"tick {event.tick}" if event.tick is not None else "tick unknown"
+                tick_label = f"тик {event.tick}" if event.tick is not None else "тик неизвестен"
                 lines.append(f"- {tick_label}: {event.title} [{event.impact}] - {event.details}")
         lines.append(style_line)
-        lines.append("Focus on what kind of character or faction this has become because of those facts.")
+        lines.append(
+            "Сфокусируйся на том, каким стал этот персонаж или эта фракция из-за перечисленных фактов. Ответь на русском языке."
+        )
         return "\n".join(lines)
 
 
@@ -150,3 +186,76 @@ def _chatml_prompt(system_prompt: str, user_prompt: str) -> str:
         f"<|im_start|>user\n{user_prompt}<|im_end|>\n"
         "<|im_start|>assistant\n"
     )
+
+
+def _postprocess_description(text: str) -> str:
+    text = " ".join(text.split()).strip(" \n\t,;:-")
+    if not text:
+        return text
+    if _SENTENCE_END_RE.search(text):
+        return text
+
+    trimmed_tail = _trim_dangling_tail(text)
+    if trimmed_tail != f"{text}.":
+        return trimmed_tail
+
+    trimmed_to_sentence = _trim_to_last_complete_sentence(text)
+    if trimmed_to_sentence:
+        return trimmed_to_sentence
+
+    return trimmed_tail
+
+
+def _trim_to_last_complete_sentence(text: str) -> str | None:
+    last_end = max(text.rfind("."), text.rfind("!"), text.rfind("?"), text.rfind("…"))
+    if last_end >= 0:
+        candidate = text[: last_end + 1].strip()
+        if candidate:
+            return candidate
+    return None
+
+
+def _trim_dangling_tail(text: str) -> str:
+    candidate = text
+    trimmed = False
+    while True:
+        last_word_match = None
+        for match in _LAST_WORD_RE.finditer(candidate):
+            last_word_match = match
+        if last_word_match is None:
+            break
+        last_word = last_word_match.group(0).lower()
+        if not _is_bad_terminal_word(last_word):
+            break
+        candidate = candidate[: last_word_match.start()].rstrip(" ,;:-")
+        trimmed = True
+
+    if trimmed:
+        if candidate:
+            if _SENTENCE_END_RE.search(candidate):
+                return candidate
+            return f"{candidate}."
+        trimmed_to_sentence = _trim_to_last_complete_sentence(candidate)
+        if trimmed_to_sentence:
+            return trimmed_to_sentence
+    return f"{text}."
+
+
+def _is_bad_terminal_word(word: str) -> bool:
+    morph = _get_morph()
+    if morph is None:
+        return False
+    best = morph.parse(word)[0]
+    return best.tag.POS in _BAD_TERMINAL_POS
+
+
+def _get_morph():
+    global _MORPH
+    if _MORPH is not None:
+        return _MORPH
+    try:
+        from pymorphy3 import MorphAnalyzer
+    except ImportError:
+        return None
+    _MORPH = MorphAnalyzer()
+    return _MORPH

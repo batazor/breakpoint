@@ -1,8 +1,4 @@
-use bevy::{
-    camera::Projection,
-    prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{camera::Projection, prelude::*, window::PrimaryWindow};
 use game_types::{Hp, RelationClass, RelationTier, Relations, TamedBy};
 
 use super::style::{
@@ -532,7 +528,13 @@ pub fn update_actor_panel_texts(
             let key = description_cache_key_for_actor(entity);
             if let Some(cached) = descriptions.cache.get(&key) {
                 if cached.text.is_empty() {
-                    String::new()
+                    if descriptions.in_flight.contains(&key) {
+                        "Generating description...\n\n".to_string()
+                    } else {
+                        String::new()
+                    }
+                } else if cached.is_partial && descriptions.in_flight.contains(&key) {
+                    format!("{}...\n\n", cached.text)
                 } else {
                     format!("{}\n\n", cached.text)
                 }
@@ -708,19 +710,32 @@ pub fn update_actor_inventory_slots(
     inventory_q: Query<&Inventory, With<Npc>>,
     drag: Res<ActorInventoryDragState>,
     item_assets: Res<WorldItemAssets>,
-    mut slot_q: Query<(
-        &ActorInventorySlot,
-        &Interaction,
-        &mut Visibility,
-        &mut BackgroundColor,
-        &Children,
+    mut params: ParamSet<(
+        Query<
+            (
+                &ActorInventorySlot,
+                &Interaction,
+                &mut Visibility,
+                &mut BackgroundColor,
+                &Children,
+            ),
+            Without<ActorInventorySlotIcon>,
+        >,
+        Query<
+            (&ActorInventorySlotIcon, &mut ImageNode, &mut Visibility),
+            Without<ActorInventorySlot>,
+        >,
     )>,
     mut slot_text_q: Query<(&ActorInventorySlotText, &mut Text)>,
-    mut slot_icon_q: Query<(&ActorInventorySlotIcon, &mut ImageNode, &mut Visibility)>,
+    text_markers: Query<&ActorInventorySlotText>,
+    icon_markers: Query<&ActorInventorySlotIcon>,
 ) {
     let inventory = selected.0.and_then(|entity| inventory_q.get(entity).ok());
 
-    for (slot, interaction, mut visibility, mut background, children) in &mut slot_q {
+    let mut text_changes: Vec<(Entity, String)> = Vec::new();
+    let mut icon_changes: Vec<(Entity, Option<crate::inventory::ItemStack>)> = Vec::new();
+
+    for (slot, interaction, mut visibility, mut background, children) in params.p0().iter_mut() {
         let Some(inventory) = inventory else {
             *visibility = Visibility::Hidden;
             continue;
@@ -749,30 +764,44 @@ pub fn update_actor_inventory_slots(
         };
 
         for child in children.iter() {
-            if let Ok((slot_text, mut text)) = slot_text_q.get_mut(child) {
-                if slot_text.0 != slot.0 {
-                    continue;
+            if let Ok(tm) = text_markers.get(child) {
+                if tm.0 == slot.0 {
+                    let label = stack
+                        .map(|stack| format!("{}\nx{}", stack.kind.label(), stack.amount))
+                        .unwrap_or_else(|| "Empty".to_string());
+                    text_changes.push((child, label));
                 }
-                **text = stack
-                    .map(|stack| format!("{}\nx{}", stack.kind.label(), stack.amount))
-                    .unwrap_or_else(|| "Empty".to_string());
             }
-            if let Ok((icon, mut image, mut icon_vis)) = slot_icon_q.get_mut(child) {
-                if icon.0 != slot.0 {
-                    continue;
-                }
-                if let Some(stack) = stack {
-                    *image = item_kind_to_image_node(stack.kind, &item_assets);
-                    *icon_vis = Visibility::Inherited;
-                } else {
-                    *icon_vis = Visibility::Hidden;
+            if let Ok(im) = icon_markers.get(child) {
+                if im.0 == slot.0 {
+                    icon_changes.push((child, stack));
                 }
             }
         }
     }
+
+    for (entity, stack) in icon_changes {
+        if let Ok((_, mut image, mut icon_vis)) = params.p1().get_mut(entity) {
+            if let Some(stack) = stack {
+                *image = item_kind_to_image_node(stack.kind, &item_assets);
+                *icon_vis = Visibility::Inherited;
+            } else {
+                *icon_vis = Visibility::Hidden;
+            }
+        }
+    }
+
+    for (entity, label) in text_changes {
+        if let Ok((_, mut text)) = slot_text_q.get_mut(entity) {
+            **text = label;
+        }
+    }
 }
 
-fn item_kind_to_image_node(kind: crate::inventory::ItemKind, assets: &WorldItemAssets) -> ImageNode {
+fn item_kind_to_image_node(
+    kind: crate::inventory::ItemKind,
+    assets: &WorldItemAssets,
+) -> ImageNode {
     match kind {
         crate::inventory::ItemKind::Food
         | crate::inventory::ItemKind::CarrotSapling
@@ -928,7 +957,9 @@ pub fn release_actor_inventory_drag(
 
     let target = buttons
         .iter()
-        .find(|(interaction, _)| matches!(**interaction, Interaction::Hovered | Interaction::Pressed))
+        .find(|(interaction, _)| {
+            matches!(**interaction, Interaction::Hovered | Interaction::Pressed)
+        })
         .map(|(_, button)| button.0);
 
     if let Some(target_index) = target {
@@ -1021,7 +1052,10 @@ pub fn handle_actor_focus_camera_button(
     >,
     q: Query<&Interaction, (With<ActorFocusCameraButton>, Changed<Interaction>)>,
 ) {
-    if !q.iter().any(|interaction| *interaction == Interaction::Pressed) {
+    if !q
+        .iter()
+        .any(|interaction| *interaction == Interaction::Pressed)
+    {
         return;
     }
 

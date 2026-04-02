@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 
 from .description_generator import (
     DescriptionGenerator,
@@ -47,3 +48,15 @@ def describe(
         return generator.describe(payload)
     except DescriptionModelUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/describe_stream")
+def describe_stream(
+    payload: DescriptionRequest,
+    generator: DescriptionGenerator = Depends(get_description_generator),
+) -> StreamingResponse:
+    try:
+        stream = generator.stream_describe(payload)
+    except DescriptionModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return StreamingResponse(stream, media_type="application/x-ndjson")

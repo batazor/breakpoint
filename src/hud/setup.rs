@@ -187,10 +187,7 @@ fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     border: UiRect::ZERO,
-                    padding: UiRect::axes(
-                        Val::Px(HUD_PARCHMENT_ROW_INSET_X),
-                        Val::Px(6.0),
-                    ),
+                    padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(6.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
@@ -222,10 +219,7 @@ fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     border: UiRect::ZERO,
-                    padding: UiRect::axes(
-                        Val::Px(HUD_PARCHMENT_ROW_INSET_X),
-                        Val::Px(6.0),
-                    ),
+                    padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(6.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
@@ -305,108 +299,98 @@ fn build_trade_modal(commands: &mut Commands, ui_assets: &UiAssets) {
                 TextColor(HUD_TEXT_PARCHMENT_BODY),
             ));
             modal
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        column_gap: Val::Px(12.0),
-                        ..default()
-                    },
-                ))
+                .spawn((Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    column_gap: Val::Px(12.0),
+                    ..default()
+                },))
                 .with_children(|row| {
                     for side in [TradePartySide::Left, TradePartySide::Right] {
-                        row.spawn((
-                            Node {
-                                width: Val::Percent(50.0),
-                                height: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(8.0),
-                                ..default()
-                            },
-                        ))
-                        .with_children(|column| {
-                            let inventory_label = match side {
-                                TradePartySide::Left => "Selected Inventory",
-                                TradePartySide::Right => "Target Inventory",
-                            };
-                            column.spawn((
-                                Text::new(inventory_label),
-                                TextFont {
-                                    font: ui_assets.font.clone(),
-                                    font_size: 15.0,
-                                    ..default()
-                                },
-                                TextColor(HUD_TEXT_PARCHMENT_MUTED),
-                            ));
-                            column
-                                .spawn((
-                                    Node {
+                        row.spawn((Node {
+                            width: Val::Percent(50.0),
+                            height: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(8.0),
+                            ..default()
+                        },))
+                            .with_children(|column| {
+                                let inventory_label = match side {
+                                    TradePartySide::Left => "Selected Inventory",
+                                    TradePartySide::Right => "Target Inventory",
+                                };
+                                column.spawn((
+                                    Text::new(inventory_label),
+                                    TextFont {
+                                        font: ui_assets.font.clone(),
+                                        font_size: 15.0,
+                                        ..default()
+                                    },
+                                    TextColor(HUD_TEXT_PARCHMENT_MUTED),
+                                ));
+                                column
+                                    .spawn((Node {
                                         width: Val::Percent(100.0),
                                         flex_wrap: FlexWrap::Wrap,
                                         column_gap: Val::Px(8.0),
                                         row_gap: Val::Px(8.0),
                                         ..default()
-                                    },
-                                ))
-                                .with_children(|grid| {
-                                    for index in 0..ACTOR_INVENTORY_SLOTS {
-                                        spawn_trade_slot(
-                                            grid,
-                                            ui_assets,
-                                            side,
-                                            TradeSlotArea::Inventory,
-                                            index,
-                                        );
-                                    }
-                                });
+                                    },))
+                                    .with_children(|grid| {
+                                        for index in 0..ACTOR_INVENTORY_SLOTS {
+                                            spawn_trade_slot(
+                                                grid,
+                                                ui_assets,
+                                                side,
+                                                TradeSlotArea::Inventory,
+                                                index,
+                                            );
+                                        }
+                                    });
 
-                            let offer_label = match side {
-                                TradePartySide::Left => "Offer",
-                                TradePartySide::Right => "Receive / Counter-offer",
-                            };
-                            column.spawn((
-                                Text::new(offer_label),
-                                TextFont {
-                                    font: ui_assets.font.clone(),
-                                    font_size: 15.0,
-                                    ..default()
-                                },
-                                TextColor(HUD_TEXT_PARCHMENT_MUTED),
-                            ));
-                            column
-                                .spawn((
-                                    Node {
+                                let offer_label = match side {
+                                    TradePartySide::Left => "Offer",
+                                    TradePartySide::Right => "Receive / Counter-offer",
+                                };
+                                column.spawn((
+                                    Text::new(offer_label),
+                                    TextFont {
+                                        font: ui_assets.font.clone(),
+                                        font_size: 15.0,
+                                        ..default()
+                                    },
+                                    TextColor(HUD_TEXT_PARCHMENT_MUTED),
+                                ));
+                                column
+                                    .spawn((Node {
                                         width: Val::Percent(100.0),
                                         flex_wrap: FlexWrap::Wrap,
                                         column_gap: Val::Px(8.0),
                                         row_gap: Val::Px(8.0),
                                         ..default()
-                                    },
-                                ))
-                                .with_children(|grid| {
-                                    for index in 0..8 {
-                                        spawn_trade_slot(
-                                            grid,
-                                            ui_assets,
-                                            side,
-                                            TradeSlotArea::Offer,
-                                            index,
-                                        );
-                                    }
-                                });
-                        });
+                                    },))
+                                    .with_children(|grid| {
+                                        for index in 0..8 {
+                                            spawn_trade_slot(
+                                                grid,
+                                                ui_assets,
+                                                side,
+                                                TradeSlotArea::Offer,
+                                                index,
+                                            );
+                                        }
+                                    });
+                            });
                     }
                 });
             modal
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        justify_content: JustifyContent::FlexEnd,
-                        column_gap: Val::Px(10.0),
-                        margin: UiRect::top(Val::Px(6.0)),
-                        ..default()
-                    },
-                ))
+                .spawn((Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::FlexEnd,
+                    column_gap: Val::Px(10.0),
+                    margin: UiRect::top(Val::Px(6.0)),
+                    ..default()
+                },))
                 .with_children(|buttons| {
                     buttons
                         .spawn((
@@ -589,9 +573,8 @@ fn build_resources_bar(
                 ))
                 .with_children(|ribbon_row| {
                     ribbon_row.spawn((
-                        ImageNode::new(ui_assets.ui_ribbon_yellow.clone()).with_mode(
-                            NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone()),
-                        ),
+                        ImageNode::new(ui_assets.ui_ribbon_yellow.clone())
+                            .with_mode(NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone())),
                         Node {
                             position_type: PositionType::Absolute,
                             left: Val::Px(0.0),
@@ -667,9 +650,7 @@ fn build_resources_bar(
                         min_width: Val::Px(HUD_ROW_MIN_WIDTH),
                         min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
                         padding: UiRect::new(
-                            Val::Px(
-                                HUD_FOOD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0,
-                            ),
+                            Val::Px(HUD_FOOD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0),
                             Val::Px(10.0),
                             Val::Px(10.0),
                             Val::Px(10.0),
@@ -802,10 +783,7 @@ fn build_resources_bar(
                         },
                         TextColor(Color::srgb(0.92, 0.90, 0.86)),
                         Node {
-                            padding: UiRect::axes(
-                                Val::Px(HUD_PARCHMENT_ROW_INSET_X),
-                                Val::Px(8.0),
-                            ),
+                            padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(8.0)),
                             border: UiRect::ZERO,
                             ..default()
                         },
@@ -1619,9 +1597,8 @@ fn build_faction_panel(
                 ))
                 .with_children(|ribbon_row| {
                     ribbon_row.spawn((
-                        ImageNode::new(ui_assets.ui_ribbon_blue_large.clone()).with_mode(
-                            NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone()),
-                        ),
+                        ImageNode::new(ui_assets.ui_ribbon_blue_large.clone())
+                            .with_mode(NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone())),
                         Node {
                             position_type: PositionType::Absolute,
                             left: Val::Px(0.0),
@@ -1851,20 +1828,19 @@ fn build_faction_panel(
                                     BorderColor::all(Color::NONE),
                                 ))
                                 .with_children(|button| {
-                                    let image_node = if matches!(
-                                        kind,
-                                        crate::buildings::BuildingKind::Campfire
-                                    ) {
-                                        ImageNode::from_atlas_image(
-                                            preview,
-                                            TextureAtlas {
-                                                layout: campfire_preview_layout.clone(),
-                                                index: 0,
-                                            },
-                                        )
-                                    } else {
-                                        ImageNode::new(preview)
-                                    };
+                                    let image_node =
+                                        if matches!(kind, crate::buildings::BuildingKind::Campfire)
+                                        {
+                                            ImageNode::from_atlas_image(
+                                                preview,
+                                                TextureAtlas {
+                                                    layout: campfire_preview_layout.clone(),
+                                                    index: 0,
+                                                },
+                                            )
+                                        } else {
+                                            ImageNode::new(preview)
+                                        };
                                     button.spawn((
                                         image_node,
                                         Node {

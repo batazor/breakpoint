@@ -132,9 +132,16 @@ pub(crate) fn spawn_saved_bush(
     let bush = commands
         .spawn((
             Name::new(format!("Bush {cell:?}")),
-            Bush { cell, variant, frame },
+            Bush {
+                cell,
+                variant,
+                frame,
+            },
             BushAnimation {
-                timer: Timer::from_seconds(1.0 / BUSH_ANIM_FPS_MIN.max(f32::EPSILON), TimerMode::Repeating),
+                timer: Timer::from_seconds(
+                    1.0 / BUSH_ANIM_FPS_MIN.max(f32::EPSILON),
+                    TimerMode::Repeating,
+                ),
             },
             WoodSource::new(WoodSourceKind::Bush, wood_left),
             YSort { base_z: 1.65 },

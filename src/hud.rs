@@ -117,6 +117,29 @@ pub struct HudScrollArea;
 #[derive(Resource, Default)]
 pub struct HudPointerBlock(pub bool);
 
+/// Верхняя панель Lunex: фракция и мини-настройки.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct GameTopbarState {
+    pub faction_open: bool,
+    pub settings_open: bool,
+}
+
+/// Пауза геймплея (ESC): затемнение и оверлей; время и логика мира останавливаются.
+#[derive(Resource, Default)]
+pub struct GamePaused(pub bool);
+
+/// Hover для Lunex-кнопок Tiny Swords (подмена спрайта в `sync_lunex_toolbar_button_sprites`).
+#[derive(Component, Default)]
+pub struct LunexTsButtonHover(pub bool);
+
+/// Подсветка выбранной скорости игры на кнопке топбара.
+#[derive(Component)]
+pub struct LunexTsSpeedPreset(pub GameSpeedPreset);
+
+/// Кнопка заблокирована (сохранение, загрузка) — без hover-звука и без подсветки.
+#[derive(Component)]
+pub struct LunexUiDisabled(pub bool);
+
 /// Кнопка с переключением спрайта Tiny Swords (тёмный idle, светлый hover).
 #[derive(Component)]
 pub struct HudTinySwordsBlueButton;
@@ -518,6 +541,7 @@ pub struct FactionScheduleHourLabel(pub usize);
 
 pub fn update_hud_pointer_block(
     mut block: ResMut<HudPointerBlock>,
+    paused: Res<GamePaused>,
     all_interactions: Query<&Interaction, With<UiPointerBlocker>>,
     mut modal_vis_q: ParamSet<(
         Query<&Visibility, With<ResourceEditModalRoot>>,
@@ -540,7 +564,8 @@ pub fn update_hud_pointer_block(
         .and_then(|entity| runners.get(entity).ok())
         .is_some_and(|runner| runner.is_running());
 
-    block.0 = resource_modal_open
+    block.0 = paused.0
+        || resource_modal_open
         || trade_modal_open
         || dialogue_blocks_world
         || all_interactions
@@ -551,13 +576,28 @@ pub fn update_hud_pointer_block(
 pub fn close_world_hud_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     modal: Res<ResourceEditModalState>,
+    mut topbar: ResMut<GameTopbarState>,
+    mut paused: ResMut<GamePaused>,
     mut trade_modal: ResMut<TradeModalState>,
     mut context_menu: ResMut<NpcContextMenuState>,
     mut selected_actor: ResMut<SelectedActor>,
     mut selected_building: ResMut<crate::buildings::SelectedBuilding>,
     mut selected_gold_mine: ResMut<crate::gold::SelectedGoldMine>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || modal.open {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    // Модалка ресурсов (dev) закрывается в `edit_resource_modal_keyboard` позже в том же кадре.
+    if modal.open {
+        return;
+    }
+
+    if topbar.faction_open {
+        topbar.faction_open = false;
+        return;
+    }
+    if topbar.settings_open {
+        topbar.settings_open = false;
         return;
     }
 
@@ -571,6 +611,14 @@ pub fn close_world_hud_on_escape(
         return;
     }
 
+    if paused.0 {
+        paused.0 = false;
+        return;
+    }
+
+    paused.0 = true;
+    topbar.faction_open = false;
+    topbar.settings_open = false;
     selected_actor.0 = None;
     selected_building.0 = None;
     selected_gold_mine.0 = None;

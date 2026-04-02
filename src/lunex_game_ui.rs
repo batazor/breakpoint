@@ -131,8 +131,12 @@ pub fn setup_lunex_game_ui(
     mut materials: ResMut<Assets<ColorMaterial>>,
     ui_assets: Res<UiAssets>,
     camera_q: Query<Entity, With<UiSourceCamera<0>>>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let Ok(camera) = camera_q.single() else {
+        return;
+    };
+    let Ok(window) = window.single() else {
         return;
     };
 
@@ -149,6 +153,9 @@ pub fn setup_lunex_game_ui(
 
     // HUD must be a child of the game camera; otherwise the tree stays at world origin while the
     // camera follows the map, and the bar appears in the middle of the screen (see bevy_lunex docs).
+    let viewport_width = window.resolution.width();
+    let viewport_height = window.resolution.height();
+
     commands.entity(camera).with_children(|parent| {
         parent
             .spawn((
@@ -156,6 +163,9 @@ pub fn setup_lunex_game_ui(
                 LunexTopbarRoot,
                 UiLayoutRoot::new_2d(),
                 UiFetchFromCamera::<0>,
+                UiLayout::window()
+                    .size((Ab(viewport_width), Ab(viewport_height)))
+                    .pack(),
             ))
             .with_children(|ui| {
                 // Topbar background

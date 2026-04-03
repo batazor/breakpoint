@@ -1,5 +1,7 @@
 use bevy::{camera::Projection, prelude::*, window::PrimaryWindow};
+use bevy_northstar::prelude::{NextPos, Pathfind};
 use game_types::{Hp, RelationClass, RelationTier, Relations, TamedBy};
+use sheep::MoverOccupancy;
 
 use super::style::{
     apply_schedule_button_style, apply_tab_button_tiny_swords, schedule_button_label,
@@ -8,7 +10,16 @@ use super::*;
 use crate::faction_ai::{DescriptionAiRuntime, description_cache_key_for_actor};
 use crate::farming::{CROP_MAX_STAGE, CropPlot, NpcFarmingTask, NpcFarmingTaskKind};
 use crate::inventory::WorldItemAssets;
+use crate::map::{HoveredCell, TileMap, cell_center_local};
 use crate::map_camera::MapNavigateCamera;
+use crate::navigation::{
+    ManualMoveOrder, NpcNavTarget, NpcWaypointPath, can_npc_move_to_cell,
+};
+use crate::npcs::{
+    CanSwim, MapCell, Npc, NpcMotionGoal, NpcWorldItemDrop, NpcWorldItemDropPhase,
+    NPC_WORLD_DROP_THROW_SECS,
+};
+use crate::resources::PlayerId;
 use crate::npc_ai::{NpcIntentHistory, NpcUtilityIntent, NpcUtilityIntentKind};
 use crate::npc_balance::HUNGER_STARVING_THRESHOLD;
 use crate::ui_assets::UiAssets;
@@ -22,6 +33,48 @@ pub struct ActorInventoryDragState {
 pub struct ActorDraggedStack {
     pub origin_index: usize,
     pub stack: crate::inventory::ItemStack,
+}
+
+fn start_npc_drop_on_map(
+    commands: &mut Commands,
+    actor: Entity,
+    stack: crate::inventory::ItemStack,
+    drop_cell: IVec2,
+    npc_cell: IVec2,
+) {
+    let drop_pos = cell_center_local(drop_cell);
+    if drop_cell == npc_cell {
+        commands.entity(actor).insert(NpcWorldItemDrop {
+            stack,
+            drop_cell,
+            drop_position: drop_pos,
+            phase: NpcWorldItemDropPhase::Throwing,
+            throw_timer: Some(Timer::from_seconds(
+                NPC_WORLD_DROP_THROW_SECS,
+                TimerMode::Once,
+            )),
+        });
+    } else {
+        commands.entity(actor).insert((
+            NpcWorldItemDrop {
+                stack,
+                drop_cell,
+                drop_position: drop_pos,
+                phase: NpcWorldItemDropPhase::Walking,
+                throw_timer: None,
+            },
+            ManualMoveOrder,
+            NpcNavTarget {
+                position: drop_pos,
+                goal: NpcMotionGoal::ManualOrder,
+            },
+        ));
+        commands
+            .entity(actor)
+            .remove::<NpcWaypointPath>()
+            .remove::<Pathfind>()
+            .remove::<NextPos>();
+    }
 }
 
 fn npc_can_start_campfire(kind: crate::npcs::NpcKind) -> bool {
@@ -299,14 +352,41 @@ pub fn sync_npc_context_menu(
             *visibility = Visibility::Hidden;
             return;
         };
+
+        // Интеллектуальное позиционирование с проверкой 4 позиций
         let menu_size = Vec2::new(220.0, 92.0);
         let pos = context_menu.screen_pos;
-        let left = pos
-            .x
-            .clamp(8.0, (window.width() - menu_size.x - 8.0).max(8.0));
-        let top = pos
-            .y
-            .clamp(8.0, (window.height() - menu_size.y - 8.0).max(8.0));
+        let margin = 8.0;
+
+        // Попробуем 4 позиции: bottom-right, top-right, bottom-left, top-left
+        let candidates = [
+            (pos.x + margin, pos.y + margin),              // Bottom-right
+            (pos.x + margin, pos.y - menu_size.y - margin), // Top-right
+            (pos.x - menu_size.x - margin, pos.y + margin),  // Bottom-left
+            (pos.x - menu_size.x - margin, pos.y - menu_size.y - margin), // Top-left
+        ];
+
+        let (left, top) = candidates
+            .iter()
+            .find_map(|&(x, y)| {
+                // Проверяем подходит ли эта позиция в окно
+                if x >= margin &&
+                   (x + menu_size.x + margin) <= window.width() &&
+                   y >= margin &&
+                   (y + menu_size.y + margin) <= window.height() {
+                    Some((x, y))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                // Если ничего не подходит, используем clamping
+                (
+                    pos.x.clamp(margin, (window.width() - menu_size.x - margin).max(margin)),
+                    pos.y.clamp(margin, (window.height() - menu_size.y - margin).max(margin)),
+                )
+            });
+
         node.left = Val::Px(left);
         node.top = Val::Px(top);
         node.display = Display::Flex;
@@ -440,6 +520,9 @@ pub fn update_actor_panel_root(
     animal_q: Query<(), With<Animal>>,
     mut root_q: Query<(&mut Visibility, &mut Node), With<ActorPanelRoot>>,
 ) {
+    if !selected.is_changed() {
+        return;
+    }
     let Ok((mut root_vis, mut root_node)) = root_q.single_mut() else {
         return;
     };
@@ -481,22 +564,22 @@ pub fn update_actor_panel_texts(
     selected: Res<SelectedActor>,
     dev_mode: Res<DeveloperMode>,
     descriptions: Res<DescriptionAiRuntime>,
-    names: Query<&Name>,
-    hp_q: Query<&Hp>,
+    names: Query<&Name, Changed<Name>>,
+    hp_q: Query<&Hp, Changed<Hp>>,
     tamed_by_q: Query<&TamedBy>,
     mut npc_detail_q: ParamSet<(
-        Query<&crate::npcs::Hunger, With<Npc>>,
-        Query<&crate::npcs::NpcMood, With<Npc>>,
-        Query<&crate::npcs::NpcMemoryLog, With<Npc>>,
-        Query<&NpcUtilityIntent, With<Npc>>,
-        Query<&Sleep, With<Npc>>,
+        Query<&crate::npcs::Hunger, (With<Npc>, Changed<crate::npcs::Hunger>)>,
+        Query<&crate::npcs::NpcMood, (With<Npc>, Changed<crate::npcs::NpcMood>)>,
+        Query<&crate::npcs::NpcMemoryLog, (With<Npc>, Changed<crate::npcs::NpcMemoryLog>)>,
+        Query<&NpcUtilityIntent, (With<Npc>, Changed<NpcUtilityIntent>)>,
+        Query<&Sleep, (With<Npc>, Changed<Sleep>)>,
     )>,
     resident_q: Query<&ResidentOf, With<Npc>>,
     houses_q: Query<&HouseResidence, With<Building>>,
     stationed_q: Query<&StationedAt, With<Npc>>,
     towers_q: Query<&TowerWatchpost, With<Building>>,
     npc_q: Query<(&NpcRole, &NpcSkills, &NpcAge, &NpcGender), With<Npc>>,
-    inventory_q: Query<(&Inventory, Option<&EquippedTool>), With<Npc>>,
+    inventory_q: Query<(&Inventory, Option<&EquippedTool>), (With<Npc>, Changed<Inventory>)>,
     animal_q: Query<&AnimalKind, With<Animal>>,
     mut text_q: ParamSet<(
         Query<&mut Text, With<ActorPanelTitle>>,
@@ -504,6 +587,9 @@ pub fn update_actor_panel_texts(
         Query<&mut Text, With<ActorInventoryText>>,
     )>,
 ) {
+    if !selected.is_changed() && !dev_mode.is_changed() {
+        return;
+    }
     let Some(entity) = selected.0 else {
         return;
     };
@@ -830,6 +916,21 @@ fn item_kind_to_image_node(
     }
 }
 
+/// Аватар для превью панели персонажа (HUD и UI-kit).
+pub fn actor_preview_image_for_npc_kind(ui_assets: &UiAssets, kind: crate::npcs::NpcKind) -> ImageNode {
+    use crate::npcs::NpcKind;
+    match kind {
+        NpcKind::Archer => ImageNode::new(ui_assets.actor_avatar_archer.clone()),
+        NpcKind::Lancer => ImageNode::new(ui_assets.actor_avatar_lancer.clone()),
+        NpcKind::Monk => ImageNode::new(ui_assets.actor_avatar_monk.clone()),
+        NpcKind::Pawn | NpcKind::Settler => ImageNode::new(ui_assets.actor_avatar_pawn.clone()),
+        NpcKind::Warrior => ImageNode::new(ui_assets.actor_avatar_warrior.clone()),
+        NpcKind::Goblin | NpcKind::Barrel | NpcKind::Tnt | NpcKind::Torch => {
+            ImageNode::new(ui_assets.actor_avatar_warrior.clone())
+        }
+    }
+}
+
 pub fn update_actor_panel_preview(
     selected: Res<SelectedActor>,
     ui_assets: Res<UiAssets>,
@@ -843,39 +944,7 @@ pub fn update_actor_panel_preview(
 
     let preview_image = selected.0.and_then(|entity| {
         if let Ok(kind) = npc_kinds.get(entity) {
-            match kind {
-                crate::npcs::NpcKind::Archer => {
-                    Some(ImageNode::new(ui_assets.actor_avatar_archer.clone()))
-                }
-                crate::npcs::NpcKind::Lancer => {
-                    Some(ImageNode::new(ui_assets.actor_avatar_lancer.clone()))
-                }
-                crate::npcs::NpcKind::Monk => {
-                    Some(ImageNode::new(ui_assets.actor_avatar_monk.clone()))
-                }
-                crate::npcs::NpcKind::Pawn => {
-                    Some(ImageNode::new(ui_assets.actor_avatar_pawn.clone()))
-                }
-                crate::npcs::NpcKind::Warrior => {
-                    Some(ImageNode::new(ui_assets.actor_avatar_warrior.clone()))
-                }
-                _ => {
-                    let sprite = sprites.get(entity).ok()?;
-                    if sprite.image == Handle::default() {
-                        None
-                    } else if let Some(atlas) = &sprite.texture_atlas {
-                        Some(ImageNode::from_atlas_image(
-                            sprite.image.clone(),
-                            TextureAtlas {
-                                layout: atlas.layout.clone(),
-                                index: 0,
-                            },
-                        ))
-                    } else {
-                        Some(ImageNode::new(sprite.image.clone()))
-                    }
-                }
-            }
+            Some(actor_preview_image_for_npc_kind(&ui_assets, *kind))
         } else {
             let sprite = sprites.get(entity).ok()?;
             if sprite.image == Handle::default() {
@@ -906,6 +975,7 @@ pub fn begin_actor_inventory_drag(
     selected: Res<SelectedActor>,
     mut drag: ResMut<ActorInventoryDragState>,
     mut inventories: Query<&mut Inventory, With<Npc>>,
+    pending_drop: Query<&NpcWorldItemDrop, With<Npc>>,
     buttons: Query<(&Interaction, &ActorInventorySlotButton), (With<Button>, Changed<Interaction>)>,
 ) {
     if drag.dragged.is_some() {
@@ -914,6 +984,9 @@ pub fn begin_actor_inventory_drag(
     let Some(actor) = selected.0 else {
         return;
     };
+    if pending_drop.get(actor).is_ok() {
+        return;
+    }
     let Ok(mut inventory) = inventories.get_mut(actor) else {
         return;
     };
@@ -940,7 +1013,18 @@ pub fn release_actor_inventory_drag(
     selected: Res<SelectedActor>,
     mut drag: ResMut<ActorInventoryDragState>,
     mut inventories: Query<&mut Inventory, With<Npc>>,
+    mut commands: Commands,
+    trade_modal: Res<TradeModalState>,
+    placement: Res<ConstructionPlacementState>,
+    context_menu: Res<NpcContextMenuState>,
+    hovered: Res<HoveredCell>,
+    dev_mode: Res<DeveloperMode>,
+    local_player: Res<LocalPlayerId>,
+    tilemap: Res<TileMap>,
+    occupancy: Res<MoverOccupancy>,
+    ui_blockers: Query<&Interaction, With<UiPointerBlocker>>,
     buttons: Query<(&Interaction, &ActorInventorySlotButton), With<Button>>,
+    npcs: Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
 ) {
     if !mouse_buttons.just_released(MouseButton::Left) {
         return;
@@ -949,29 +1033,53 @@ pub fn release_actor_inventory_drag(
         return;
     };
     let Some(actor) = selected.0 else {
+        drag.dragged = Some(dragged);
         return;
     };
     let Ok(mut inventory) = inventories.get_mut(actor) else {
+        drag.dragged = Some(dragged);
         return;
     };
 
-    let target = buttons
+    let target_slot = buttons
         .iter()
         .find(|(interaction, _)| {
             matches!(**interaction, Interaction::Hovered | Interaction::Pressed)
         })
         .map(|(_, button)| button.0);
 
-    if let Some(target_index) = target {
-        // В инвентаре стеки упакованы без пустот, поэтому «перенос в пустой слот» по сути = reorder.
+    if let Some(target_index) = target_slot {
         let target_index = target_index.min(inventory.max_slots.saturating_sub(1));
         let insert_index = target_index.min(inventory.stacks.len());
         inventory.stacks.insert(insert_index, dragged.stack);
-    } else {
-        // Drop в пустоту — возвращаем на исходную позицию (или в конец, если индекс вне диапазона).
-        let insert_index = dragged.origin_index.min(inventory.stacks.len());
-        inventory.stacks.insert(insert_index, dragged.stack);
+        return;
     }
+
+    let ui_blocks = ui_blockers
+        .iter()
+        .any(|i| matches!(*i, Interaction::Hovered | Interaction::Pressed));
+
+    if !ui_blocks
+        && !trade_modal.open
+        && placement.selected_kind.is_none()
+        && !context_menu.open
+        && let Some(drop_cell) = hovered.0
+        && let Ok((_e, owner, map_cell, can_swim)) = npcs.get(actor)
+        && (owner.0 == local_player.0 || dev_mode.0)
+        && can_npc_move_to_cell(&tilemap, &occupancy, drop_cell, can_swim.is_some())
+    {
+        start_npc_drop_on_map(
+            &mut commands,
+            actor,
+            dragged.stack,
+            drop_cell,
+            map_cell.0,
+        );
+        return;
+    }
+
+    let insert_index = dragged.origin_index.min(inventory.stacks.len());
+    inventory.stacks.insert(insert_index, dragged.stack);
 }
 
 pub fn sync_actor_inventory_drag_preview_position(
@@ -1238,8 +1346,11 @@ pub fn sync_actor_panel_tab_styles(
         &Interaction,
         &mut ImageNode,
         &mut BorderColor,
-    )>,
+    ), Changed<Interaction>>,
 ) {
+    if !state.is_changed() && tab_button_q.is_empty() {
+        return;
+    }
     for (button, interaction, mut img, mut border) in &mut tab_button_q {
         let active = button.0 == state.tab;
         let hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
@@ -1250,7 +1361,8 @@ pub fn sync_actor_panel_tab_styles(
 pub fn sync_actor_schedule_buttons(
     selected: Res<SelectedActor>,
     clock: Res<GameClock>,
-    schedules: Query<&WorkSchedule, With<Npc>>,
+    schedules: Query<&WorkSchedule, (With<Npc>, Changed<WorkSchedule>)>,
+    npc_schedules: Query<&WorkSchedule, With<Npc>>,
     mut buttons: Query<(
         &ActorScheduleHourButton,
         &Children,
@@ -1259,7 +1371,10 @@ pub fn sync_actor_schedule_buttons(
     )>,
     mut labels: Query<(&ActorScheduleHourLabel, &mut Text)>,
 ) {
-    let active_schedule = selected.0.and_then(|entity| schedules.get(entity).ok());
+    if !selected.is_changed() && !clock.is_changed() && schedules.is_empty() {
+        return;
+    }
+    let active_schedule = selected.0.and_then(|entity| npc_schedules.get(entity).ok());
     let current_hour = clock.current_hour_slot();
 
     for (button, children, mut bg, mut border) in &mut buttons {

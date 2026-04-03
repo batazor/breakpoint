@@ -6,6 +6,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use crate::{
     map::{CELL_SIZE, MapRootEntity, map_half_extent},
     map_procgen::MapGenConfig,
+    time_of_day::GameClock,
 };
 
 const CLOUD_FRAME_WIDTH: f32 = 576.0;
@@ -269,6 +270,13 @@ pub fn setup_clouds(
     commands.insert_resource(assets);
 }
 
+pub fn sync_cloud_colors(clock: Res<GameClock>, mut q: Query<&mut Sprite, With<Cloud>>) {
+    let color = clock.atmosphere_color();
+    for mut sprite in &mut q {
+        sprite.color = color;
+    }
+}
+
 pub fn animate_clouds(time: Res<Time>, mut q: Query<(&Cloud, &mut Transform, &Sprite)>) {
     let half = map_half_extent();
     let wrap_left = -half.x - CLOUD_SPAWN_MARGIN_X * 1.4;
@@ -289,11 +297,18 @@ pub fn animate_clouds(time: Res<Time>, mut q: Query<(&Cloud, &mut Transform, &Sp
     }
 }
 
-pub fn animate_cloud_shadows(time: Res<Time>, mut q: Query<(&CloudShadow, &mut Sprite)>) {
+pub fn animate_cloud_shadows(
+    time: Res<Time>,
+    clock: Res<GameClock>,
+    mut q: Query<(&CloudShadow, &mut Sprite)>,
+) {
     let t = time.elapsed_secs();
+    let daylight = clock.daylight_factor();
+    let intensity = 1.0 - daylight;
+
     for (shadow, mut sprite) in &mut q {
         let pulse = (t * shadow.pulse_speed + shadow.pulse_phase).sin();
-        let alpha = shadow.base_alpha + pulse * shadow.pulse_strength;
+        let alpha = shadow.base_alpha + pulse * shadow.pulse_strength * intensity;
         sprite.color = Color::srgba(0.07, 0.10, 0.14, alpha.max(0.02));
     }
 }

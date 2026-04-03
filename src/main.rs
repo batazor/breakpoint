@@ -1,5 +1,6 @@
 //! Минимальный Bevy 2D: типы тайлов, сетка и hover-подсветка.
 
+mod ai;
 mod ai_decision_log;
 mod animals;
 mod asset_loading;
@@ -10,6 +11,8 @@ mod bushes;
 mod cats;
 mod clouds;
 mod combat;
+mod dev_scenario_menu;
+mod ui_kit_test;
 mod cursor_theme;
 mod dialogue;
 mod ducks;
@@ -56,7 +59,9 @@ mod worldgen_loading;
 
 use ai_decision_log::{AiDecisionLog, AiDecisionLogConfig};
 use animals::sync_animal_components;
-use asset_loading::{AppState, AssetLoadingPlugin, in_playing_state};
+use asset_loading::{
+    AppState, AssetLoadingPlugin, in_playing_or_ui_kit_test, in_playing_state,
+};
 use balance::load_game_balance;
 use bevy::{
     camera::{OrthographicProjection, ScalingMode},
@@ -91,7 +96,7 @@ use bevy_lunex::prelude::{UiLunexPlugins, UiSourceCamera};
 use birds::BirdPlugin;
 use bushes::{animate_bushes, setup_bushes, sync_bush_visuals};
 use cats::CatPlugin;
-use clouds::{animate_cloud_shadows, animate_clouds, setup_clouds};
+use clouds::{animate_cloud_shadows, animate_clouds, setup_clouds, sync_cloud_colors};
 use avian2d::prelude::*;
 use combat::{
     DamageEvent, ProjectileVelocityCache, animate_arrow_projectiles, apply_damage, despawn_dead,
@@ -100,6 +105,10 @@ use combat::{
 };
 use physics::{attach_combat_hitboxes, COMBAT_GRAVITY};
 use cursor_theme::CursorThemePlugin;
+use dev_scenario_menu::{
+    ActiveDevScenario, DevScenarioMenuPlugin, apply_dev_scenario_start_bonuses,
+};
+use ui_kit_test::UiKitTestPlugin;
 use dialogue::BreakpointDialoguePlugin;
 use ducks::{animate_ducks, float_ducks, setup_ducks, sync_duck_visuals};
 use economy::EconomyPlugin;
@@ -177,7 +186,8 @@ use map_procgen::MapGenConfig;
 use map_tilemap_render::{animate_shore_foam, apply_terrain_texture_filter};
 use mice::MousePlugin;
 use navigation::{
-    advance_npc_motion, clear_completed_manual_move_orders, collect_npc_waypoint_paths,
+    advance_npc_motion, advance_npc_world_item_drop, clear_completed_manual_move_orders,
+    collect_npc_waypoint_paths,
     follow_npc_waypoint_paths, issue_manual_move_order, move_swimming_npcs_directly_to_nav_target,
     rebuild_navigation_grid, request_npc_paths, setup_manual_move_order_marker,
     setup_navigation_grid, sync_archer_tactical_navigation_targets,
@@ -294,6 +304,7 @@ fn reset_save_session_resources(mut commands: Commands) {
     commands.insert_resource(PendingSavePayload(None));
     commands.insert_resource(PlayingFromSave(false));
     commands.insert_resource(PendingTilemapOverride::default());
+    commands.insert_resource(ActiveDevScenario(None));
 }
 
 fn main() -> AppExit {
@@ -329,6 +340,7 @@ fn main() -> AppExit {
         .init_resource::<PendingSavePayload>()
         .init_resource::<PlayingFromSave>()
         .init_resource::<PendingTilemapOverride>()
+        .init_resource::<ActiveDevScenario>()
         .init_resource::<GameTopbarState>()
         .init_resource::<GamePaused>()
         .init_resource::<SaveGameInProgress>()
@@ -359,6 +371,8 @@ fn main() -> AppExit {
         .add_plugins(AssetLoadingPlugin)
         .add_plugins(StartMenuPlugin)
         .add_plugins(SettingsMenuPlugin)
+        .add_plugins(DevScenarioMenuPlugin)
+        .add_plugins(UiKitTestPlugin)
         .add_plugins(NewGameSetupPlugin)
         .add_plugins(WorldgenLoadingPlugin)
         .add_plugins(CursorThemePlugin)
@@ -410,7 +424,8 @@ fn main() -> AppExit {
                 setup_players,
                 apply_pending_save_globals.after(setup_players),
                 apply_pending_save_players.after(apply_pending_save_globals),
-                sync_tilemap_override_from_pending_payload.after(apply_pending_save_players),
+                apply_dev_scenario_start_bonuses.after(apply_pending_save_players),
+                sync_tilemap_override_from_pending_payload.after(apply_dev_scenario_start_bonuses),
                 setup_tile_map.after(sync_tilemap_override_from_pending_payload),
                 setup_camera.after(setup_tile_map),
                 setup_npc_assets.after(setup_camera),
@@ -548,6 +563,12 @@ fn main() -> AppExit {
         )
         .add_systems(
             Update,
+            sync_cloud_colors
+                .in_set(UpdatePhase::Visuals)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            Update,
             (
                 dispatch_faction_ai_requests,
                 collect_faction_ai_responses,
@@ -578,6 +599,7 @@ fn main() -> AppExit {
             (
                 rebuild_navigation_grid,
                 clear_completed_manual_move_orders,
+                advance_npc_world_item_drop,
                 sync_npc_sleep_navigation_targets,
                 sync_npc_food_navigation_targets,
                 sync_npc_free_time_navigation_targets,
@@ -725,12 +747,19 @@ fn main() -> AppExit {
         .add_systems(
             Update,
             (
+                handle_dev_mode_toggle,
+                update_dev_mode_label,
+            )
+                .in_set(UpdatePhase::Ui)
+                .run_if(in_playing_or_ui_kit_test),
+        )
+        .add_systems(
+            Update,
+            (
                 update_tiny_swords_blue_buttons,
                 scroll_hud_panels,
                 clamp_faction_panel_to_window,
-                handle_dev_mode_toggle,
                 handle_game_speed_buttons,
-                update_dev_mode_label,
                 update_game_time_text,
                 sync_game_speed_button_visuals,
                 open_resource_edit_modal,

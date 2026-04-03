@@ -49,6 +49,40 @@ impl GameClock {
     pub fn work_multiplier(self) -> f32 {
         0.65 + self.daylight_factor() * 0.35
     }
+
+    pub fn atmosphere_color(self) -> Color {
+        let hour = self.time_of_day_hours.rem_euclid(24.0);
+        match hour {
+            7.0..=18.0 => {
+                // День: белый
+                Color::srgba(1.0, 1.0, 1.0, 1.0)
+            }
+            5.0..7.0 => {
+                // Рассвет: интерполировать синий→теплый
+                let t = (hour - 5.0) / 2.0;
+                Color::srgba(
+                    0.85 + t * 0.15,
+                    0.80 + t * 0.20,
+                    1.0 - t * 0.25,
+                    1.0,
+                )
+            }
+            18.0..20.0 => {
+                // Закат: интерполировать белый→оранжевый
+                let t = (hour - 18.0) / 2.0;
+                Color::srgba(
+                    1.0,
+                    1.0 - t * 0.30,
+                    0.5 - t * 0.10,
+                    1.0,
+                )
+            }
+            _ => {
+                // Ночь: синий
+                Color::srgba(0.60, 0.70, 1.0, 1.0)
+            }
+        }
+    }
 }
 
 #[derive(

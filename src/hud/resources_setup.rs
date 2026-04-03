@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::widget::NodeImageMode;
 use bevy::ui::FocusPolicy;
+use bevy_ui_widgets::{Scrollbar, ControlOrientation};
 
 use crate::ui_assets::UiAssets;
 
@@ -65,12 +66,18 @@ pub fn build_resources_bar(
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
     );
 
-    if options.ui_kit_test {
-        commands
-            .spawn((root, UiKitTestOwned))
+    let mut entity_commands = if options.ui_kit_test {
+        commands.spawn((root, UiKitTestOwned))
     } else {
         commands.spawn(root)
-    }
+    };
+
+    let entity_id = entity_commands.id();
+
+    // Добавить Scrollbar для прокрутки вертикального содержимого
+    entity_commands.insert(Scrollbar::new(entity_id, ControlOrientation::Vertical, 10.0));
+
+    entity_commands
         .with_children(|parent| {
             parent
                 .spawn((

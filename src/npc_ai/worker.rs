@@ -6,6 +6,7 @@ use game_types::{Relations, TamedBy};
 use crate::{
     animals::Animal,
     buildings::Building,
+    map::MapGridDimensions,
     farming::NpcFarmingTask,
     npc_balance::HUNGER_SEEK_THRESHOLD,
     npcs::{Hunger, MapCell, Npc, NpcKind, NpcNeedTuning, ScheduleActivity, Sleep, WorkSchedule},
@@ -23,6 +24,7 @@ pub struct GoblinEconomyNeedScorer;
 
 pub(super) fn worker_farm_need_scorer_system(
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     workers: Query<
@@ -72,7 +74,7 @@ pub(super) fn worker_farm_need_scorer_system(
             score.set(0.0);
             continue;
         };
-        if !matches!(kind, NpcKind::Pawn | NpcKind::Goblin) || sleep.sleeping {
+        if !matches!(kind, NpcKind::Settler | NpcKind::Goblin) || sleep.sleeping {
             score.set(0.0);
             continue;
         }
@@ -88,6 +90,7 @@ pub(super) fn worker_farm_need_scorer_system(
             &hostile_buildings,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let hunger_seek_threshold = tuned_threshold(need_tuning, HUNGER_SEEK_THRESHOLD);
         let value = if threatened {
@@ -105,6 +108,7 @@ pub(super) fn worker_farm_need_scorer_system(
 
 pub(super) fn goblin_economy_need_scorer_system(
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     workers: Query<
@@ -170,6 +174,7 @@ pub(super) fn goblin_economy_need_scorer_system(
             &hostile_buildings,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let hunger_seek_threshold = tuned_threshold(need_tuning, HUNGER_SEEK_THRESHOLD);
         let value = if threatened || !scheduled_work {

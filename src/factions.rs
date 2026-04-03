@@ -121,7 +121,6 @@ fn npc_power_value(role: NpcRole) -> u32 {
         NpcRole::Archer => 68,
         NpcRole::Lancer => 74,
         NpcRole::Monk => 63,
-        NpcRole::Pawn => 57,
         NpcRole::Goblin => 60,
         NpcRole::Warrior => 82,
         NpcRole::Barrel => 71,

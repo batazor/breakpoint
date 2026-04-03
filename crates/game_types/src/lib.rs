@@ -3,6 +3,12 @@ use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod ysort;
+
+pub use ysort::{
+    YSort, YSortUpdateEachFrame, Y_SORT_SCALE, apply_y_sort_from_translation,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeneratedNameKind {
     Human,

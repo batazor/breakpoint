@@ -51,7 +51,7 @@ pub fn complete_active_quests(
                         && level.0 >= target_level
                 })
             }
-            QuestObjective::PetCat { .. } => cat_pet_status.petted,
+            QuestObjective::PetCat { owner } => cat_pet_status.has_pet_cat_for(owner),
         };
         if completed {
             if let Some((_, mut stockpile)) = players
@@ -59,10 +59,7 @@ pub fn complete_active_quests(
                 .iter_mut()
                 .find(|(player_id, _)| player_id.0 == quest_helpers::objective_owner(&quest.objective))
             {
-                stockpile.food = stockpile.food.saturating_add(quest.reward.stockpile.food);
-                stockpile.wood = stockpile.wood.saturating_add(quest.reward.stockpile.wood);
-                stockpile.stone = stockpile.stone.saturating_add(quest.reward.stockpile.stone);
-                stockpile.gold = stockpile.gold.saturating_add(quest.reward.stockpile.gold);
+                quest_helpers::apply_quest_reward_stockpile(&mut stockpile, quest.reward);
             }
             completed_indices.push(idx);
         }
@@ -81,7 +78,6 @@ pub fn offer_starting_quests(
     local: Res<LocalPlayerId>,
     mut journal: ResMut<QuestJournal>,
     balance: Res<GameBalance>,
-    buildings: Query<(&PlayerId, &Building)>,
     players: Query<(&PlayerId, &Stockpile), With<Player>>,
     npcs: Query<&PlayerId, With<Npc>>,
 ) {
@@ -92,37 +88,18 @@ pub fn offer_starting_quests(
     let owner = PlayerId(local.0);
 
     if !journal.has_seen(QuestId::BuildCampfire) {
-        if quest_helpers::player_has_building(&buildings, owner, crate::buildings::BuildingKind::Campfire) {
-            journal.completed.push(quest_helpers::completed_quest_stub(
-                QuestId::BuildCampfire,
-                "Развести костёр",
-            ));
-        } else {
-            journal.offered = Some(quest_builders::build_campfire_quest(owner));
-            return;
-        }
+        journal.offered = Some(quest_builders::build_campfire_quest(owner));
+        return;
     }
 
     if !journal.has_seen(QuestId::BuildTent) {
-        if quest_helpers::player_has_building(&buildings, owner, crate::buildings::BuildingKind::Tent) {
-            journal
-                .completed
-                .push(quest_helpers::completed_quest_stub(QuestId::BuildTent, "Собрать палатку"));
-        } else {
-            journal.offered = Some(quest_builders::build_tent_quest(owner));
-            return;
-        }
+        journal.offered = Some(quest_builders::build_tent_quest(owner));
+        return;
     }
 
     if !journal.has_seen(QuestId::BuildBed) {
-        if quest_helpers::player_has_building(&buildings, owner, crate::buildings::BuildingKind::Bed) {
-            journal
-                .completed
-                .push(quest_helpers::completed_quest_stub(QuestId::BuildBed, "Сделать кровать"));
-        } else {
-            journal.offered = Some(quest_builders::build_bed_quest(owner));
-            return;
-        }
+        journal.offered = Some(quest_builders::build_bed_quest(owner));
+        return;
     }
 
     if !journal.has_seen(QuestId::PetCat) {
@@ -138,22 +115,7 @@ pub fn offer_starting_quests(
             .unwrap_or_default();
         let npc_count = npcs.iter().filter(|npc_owner| **npc_owner == owner).count();
         let quest = quest_builders::gather_daily_food_quest(owner, stockpile, npc_count, &balance);
-        let already_ready = matches!(
-            quest.objective,
-            QuestObjective::StockpileAtLeast {
-                kind: QuestResourceKind::Food,
-                target,
-                ..
-            } if stockpile.food >= target
-        );
-        if already_ready {
-            journal.completed.push(quest_helpers::completed_quest_stub(
-                QuestId::GatherDailyFood,
-                "Собрать еду на день",
-            ));
-        } else {
-            journal.offered = Some(quest);
-        }
+        journal.offered = Some(quest);
     }
 }
 
@@ -187,6 +149,7 @@ pub fn handle_quest_offer_requests(
 
 pub fn handle_quest_action_buttons(
     mut journal: ResMut<QuestJournal>,
+    mut players: Query<(&PlayerId, &mut Stockpile), With<Player>>,
     mut buttons: Query<(&Interaction, &QuestActionButton), (With<Button>, Changed<Interaction>)>,
 ) {
     for (interaction, action) in &mut buttons {
@@ -196,6 +159,29 @@ pub fn handle_quest_action_buttons(
         match action.0 {
             QuestButtonAction::Accept => quest_helpers::accept_offered_quest(&mut journal),
             QuestButtonAction::Decline => quest_helpers::decline_offered_quest(&mut journal),
+            QuestButtonAction::DevComplete(id) => {
+                let Some((idx, quest)) = journal
+                    .active
+                    .iter()
+                    .enumerate()
+                    .find(|(_, q)| q.id == id)
+                    .map(|(i, q)| (i, q.clone()))
+                else {
+                    continue;
+                };
+                let owner = quest_helpers::objective_owner(&quest.objective);
+                if let Some((_, mut stockpile)) = players
+                    .iter_mut()
+                    .find(|(player_id, _)| player_id.0 == owner)
+                {
+                    quest_helpers::apply_quest_reward_stockpile(&mut stockpile, quest.reward);
+                }
+                journal.active.remove(idx);
+                journal.completed.push(CompletedQuest {
+                    id: quest.id,
+                    title: quest.title,
+                });
+            }
         }
     }
 }
@@ -206,6 +192,8 @@ pub fn update_quest_button_visuals(
         (With<Button>, Changed<Interaction>),
     >,
 ) {
+    const DEV_COMPLETE_IDLE: Color = Color::srgba(0.18, 0.38, 0.22, 0.98);
+    const DEV_COMPLETE_HOVER: Color = Color::srgba(0.24, 0.52, 0.30, 0.98);
     for (interaction, action, mut bg) in &mut buttons {
         bg.0 = match (action.0, *interaction) {
             (QuestButtonAction::Accept, Interaction::Hovered | Interaction::Pressed) => {
@@ -216,6 +204,10 @@ pub fn update_quest_button_visuals(
                 QUEST_BUTTON_DECLINE_HOVER
             }
             (QuestButtonAction::Decline, Interaction::None) => QUEST_BUTTON_DECLINE_IDLE,
+            (QuestButtonAction::DevComplete(_), Interaction::Hovered | Interaction::Pressed) => {
+                DEV_COMPLETE_HOVER
+            }
+            (QuestButtonAction::DevComplete(_), Interaction::None) => DEV_COMPLETE_IDLE,
         };
     }
 }

@@ -32,7 +32,10 @@ use crate::{
         LocalPlayerId, SelectedActor, UiPointerBlocker, hud_parchment_padding,
     },
     inventory::{EquippedTool, ItemKind},
-    map::{CELL_SIZE, HoveredCell, MapRootEntity, TileKind, TileMap, YSort, grass_cells},
+    map::{
+        CELL_SIZE, HoveredCell, MapGridDimensions, MapRootEntity, TileKind, TileMap, YSort,
+        grass_cells,
+    },
     npc_ai::{NpcUtilityIntent, NpcUtilityIntentKind},
     npcs::{
         Npc, NpcBuildPower, NpcKind, NpcWorkFx, ResidentOf, ScheduleActivity, Sleep, WorkSchedule,
@@ -51,6 +54,7 @@ pub use assets::{BuildingAssets, DestroyedBuilding};
 pub(crate) use assets::tent_tile_atlas_layout;
 use assets::{building_sprite, configure_building_sprite_visual, construction_image};
 use constants::*;
+pub(crate) use constants::CONSTRUCTION_SITE_WORK_RANGE;
 pub(crate) use stats::building_definition;
 use stats::{
     building_hp, building_hp_for_level, building_image, building_upgrade_cost,
@@ -226,6 +230,7 @@ pub fn setup_building_hud(mut commands: Commands, ui_assets: Res<UiAssets>) {
                         food_icon,
                         ui_assets.font.clone(),
                         BuildingUpgradeFoodCostText,
+                        BUILDING_COST_ICON_SIZE,
                     );
                     spawn_building_cost_row(
                         list,
@@ -233,6 +238,7 @@ pub fn setup_building_hud(mut commands: Commands, ui_assets: Res<UiAssets>) {
                         wood_icon,
                         ui_assets.font.clone(),
                         BuildingUpgradeWoodCostText,
+                        BUILDING_COST_ICON_SIZE,
                     );
                     spawn_building_cost_row(
                         list,
@@ -240,6 +246,7 @@ pub fn setup_building_hud(mut commands: Commands, ui_assets: Res<UiAssets>) {
                         stone_icon,
                         ui_assets.font.clone(),
                         BuildingUpgradeStoneCostText,
+                        BUILDING_COST_ICON_SIZE,
                     );
                     spawn_building_cost_row(
                         list,
@@ -247,6 +254,7 @@ pub fn setup_building_hud(mut commands: Commands, ui_assets: Res<UiAssets>) {
                         gold_icon,
                         ui_assets.font.clone(),
                         BuildingUpgradeGoldCostText,
+                        BUILDING_COST_GOLD_ICON_SIZE,
                     );
                 });
             parent
@@ -328,9 +336,9 @@ fn spawn_building_cost_row<T: Component>(
     icon: Handle<Image>,
     font: Handle<Font>,
     marker: T,
+    icon_size: f32,
 ) {
-    let icon_size = BUILDING_COST_ICON_SIZE;
-    let row_h = BUILDING_COST_ROW_HEIGHT;
+    let row_h = BUILDING_COST_ROW_HEIGHT.max(icon_size);
     let icon_top = (row_h - icon_size) * 0.5;
     parent
         .spawn((
@@ -387,6 +395,7 @@ pub(crate) struct ConstructionSiteRequestWorld<'w, 's> {
     assets: Res<'w, BuildingAssets>,
     map_root: Res<'w, MapRootEntity>,
     tilemap: Res<'w, TileMap>,
+    grid: Res<'w, crate::map::MapGridDimensions>,
     occupancy: Res<'w, MoverOccupancy>,
     players: Query<'w, 's, (&'static PlayerId, &'static Faction), With<Player>>,
     existing_buildings: Query<'w, 's, &'static BuildingFootprint, With<Building>>,
@@ -442,7 +451,7 @@ pub fn handle_request_construction_sites(
             }
         }
 
-        let center = footprint.center_world();
+        let center = footprint.center_world(&world.grid);
         let site = commands.spawn_empty().id();
         spawn_construction_site_components(
             &mut commands,
@@ -530,6 +539,7 @@ pub fn setup_world_ruins(
     assets: Res<BuildingAssets>,
     map_root: Res<MapRootEntity>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     players: Query<(&PlayerId, &Faction), With<Player>>,
     existing_buildings: Query<&BuildingFootprint, With<Building>>,
@@ -608,7 +618,7 @@ pub fn setup_world_ruins(
                 AncientArtifact,
                 DestroyedBuilding,
                 sprite,
-                Transform::from_translation(footprint.center_world().extend(ARCHERY_BUILDING_Z)),
+                Transform::from_translation(footprint.center_world(&grid).extend(ARCHERY_BUILDING_Z)),
                 YSort {
                     base_z: ARCHERY_BUILDING_Z,
                 },
@@ -617,7 +627,7 @@ pub fn setup_world_ruins(
         commands.entity(map_root.0).add_child(ruin);
 
         if matches!(kind, BuildingKind::Castle) {
-            let center = footprint.center_world().extend(1.02);
+            let center = footprint.center_world(&grid).extend(1.02);
             let wood_amount = rng.random_range(CASTLE_RUIN_WOOD_MIN..=CASTLE_RUIN_WOOD_MAX);
             let stone_amount = rng.random_range(CASTLE_RUIN_STONE_MIN..=CASTLE_RUIN_STONE_MAX);
             crate::inventory::spawn_world_item(
@@ -675,6 +685,7 @@ pub fn can_place_building_at(
 
 pub fn sync_building_visuals(
     assets: Res<BuildingAssets>,
+    grid: Res<MapGridDimensions>,
     mut commands: Commands,
     q: Query<
         (
@@ -699,7 +710,7 @@ pub fn sync_building_visuals(
             }
             commands.entity(entity).insert((
                 sprite,
-                Transform::from_translation(footprint.center_world().extend(ARCHERY_BUILDING_Z)),
+                Transform::from_translation(footprint.center_world(&grid).extend(ARCHERY_BUILDING_Z)),
                 YSort {
                     base_z: ARCHERY_BUILDING_Z,
                 },
@@ -710,7 +721,7 @@ pub fn sync_building_visuals(
             let half_x = CELL_SIZE.x * 0.25;
             let half_y = CELL_SIZE.y * 0.25;
             let quad = Vec2::new(CELL_SIZE.x * 0.5, CELL_SIZE.y * 0.5);
-            let center = footprint.center_world().extend(ARCHERY_BUILDING_Z);
+            let center = footprint.center_world(&grid).extend(ARCHERY_BUILDING_Z);
             let sheet = assets.tent_sheet.clone();
             let layout = assets.tent_layout.clone();
             let base_color = if destroyed {
@@ -770,7 +781,7 @@ pub fn sync_building_visuals(
         let mut entity_commands = commands.entity(entity);
         entity_commands.insert((
             sprite,
-            Transform::from_translation(footprint.center_world().extend(ARCHERY_BUILDING_Z)),
+            Transform::from_translation(footprint.center_world(&grid).extend(ARCHERY_BUILDING_Z)),
             YSort {
                 base_z: ARCHERY_BUILDING_Z,
             },
@@ -801,6 +812,7 @@ type ConstructionBuilderQuery<'w, 's> = Query<
     (
         Entity,
         &'static PlayerId,
+        &'static Transform,
         &'static NpcBuildPower,
         &'static Sleep,
         &'static WorkSchedule,
@@ -818,6 +830,7 @@ pub(crate) struct ConstructionAdvanceWorld<'w, 's> {
     clock: Res<'w, GameClock>,
     dev_mode: Res<'w, DeveloperMode>,
     map_root: Res<'w, MapRootEntity>,
+    map_grid: Res<'w, MapGridDimensions>,
     sites: ConstructionSiteQuery<'w, 's>,
     diplomacy_q: Query<'w, 's, (&'static PlayerId, &'static FactionDiplomacy), With<Player>>,
     power_q: Query<'w, 's, (&'static PlayerId, &'static FactionPower), With<Player>>,
@@ -838,6 +851,8 @@ pub fn advance_construction_sites(mut commands: Commands, mut world: Constructio
 
     for (entity, mut site, footprint, mut sprite, house_variant) in &mut world.sites {
         let definition = building_definition(site.kind);
+        let site_center = footprint.center_world(&world.map_grid);
+        let work_range_sq = CONSTRUCTION_SITE_WORK_RANGE * CONSTRUCTION_SITE_WORK_RANGE;
         let Some((_, mut stockpile)) = world
             .stockpiles
             .iter_mut()
@@ -869,6 +884,7 @@ pub fn advance_construction_sites(mut commands: Commands, mut world: Constructio
         for (
             builder_entity,
             owner,
+            builder_tf,
             npc_build_power,
             sleep,
             schedule,
@@ -896,14 +912,22 @@ pub fn advance_construction_sites(mut commands: Commands, mut world: Constructio
             if !contributes {
                 continue;
             }
+            if builder_tf
+                .translation
+                .truncate()
+                .distance_squared(site_center)
+                > work_range_sq
+            {
+                continue;
+            }
             build_power +=
                 npc_build_power.speed_multiplier.max(0.1) * world.clock.work_multiplier();
-            if matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+            if matches!(kind, NpcKind::Settler | NpcKind::Goblin)
                 && equipped.is_some_and(|tool| tool.kind == ItemKind::Hammer)
             {
                 commands.entity(builder_entity).insert(match kind {
                     NpcKind::Goblin => NpcWorkFx::new_goblin_hammer(),
-                    _ => NpcWorkFx::new_pawn(),
+                    _ => NpcWorkFx::new_settler(),
                 });
             }
         }
@@ -1202,12 +1226,12 @@ pub fn advance_building_upgrades(
                 continue;
             }
             build_power += npc_build_power.speed_multiplier.max(0.1) * clock.work_multiplier();
-            if matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+            if matches!(kind, NpcKind::Settler | NpcKind::Goblin)
                 && equipped.is_some_and(|tool| tool.kind == ItemKind::Hammer)
             {
                 commands.entity(builder_entity).insert(match kind {
                     NpcKind::Goblin => NpcWorkFx::new_goblin_hammer(),
-                    _ => NpcWorkFx::new_pawn(),
+                    _ => NpcWorkFx::new_settler(),
                 });
             }
         }
@@ -1612,6 +1636,7 @@ pub fn sync_construction_placement_ghost(
     placement: Res<ConstructionPlacementState>,
     placement_preview: Res<ConstructionPlacementPreview>,
     assets: Res<BuildingAssets>,
+    grid: Res<MapGridDimensions>,
     mut q: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<ConstructionPlacementGhost>>,
 ) {
     let Ok((mut tf, mut sprite, mut vis)) = q.single_mut() else {
@@ -1636,7 +1661,7 @@ pub fn sync_construction_placement_ghost(
         origin,
         size: footprint,
     };
-    let center = footprint_data.center_world();
+    let center = footprint_data.center_world(&grid);
     tf.translation = center.extend(PLACEMENT_GHOST_Z);
 
     let mut ghost = building_sprite(kind, construction_image(kind, None, &assets), 0.38);

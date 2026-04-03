@@ -4,18 +4,18 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::widget::NodeImageMode;
 use bevy::ui::FocusPolicy;
-use bevy_ui_widgets::{Scrollbar, ControlOrientation};
+use bevy_ui_widgets::{checkbox_self_update, observe, Checkbox, ControlOrientation, Scrollbar};
 
 use crate::ui_assets::UiAssets;
 
 use super::*;
-use super::helpers::{spawn_labeled_ribbon_row, spawn_resource_text_with_icon};
+use super::helpers::{spawn_labeled_ribbon_row, spawn_resource_text_with_icon, RibbonLabelStyle};
 
 #[derive(Clone, Copy)]
 pub struct ResourcesBarOptions {
     /// Панель для экрана теста UI: маркер для despawn и те же виджеты, что в бою.
     pub ui_kit_test: bool,
-    /// Дублировать переключатель Dev mode в левой колонке (в бою он в шапке Lunex).
+    /// Дублировать переключатель Dev mode в левой колонке (в бою он в верхней панели).
     pub show_dev_mode_row: bool,
 }
 
@@ -52,7 +52,7 @@ pub fn build_resources_bar(
         ..default()
     };
 
-    let root = (
+    let mut entity_commands = commands.spawn((
         Name::new("HudResources"),
         HudResourcesRoot,
         UiPointerBlocker,
@@ -64,13 +64,10 @@ pub fn build_resources_bar(
         ScrollPosition::default(),
         HudScrollArea,
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-    );
-
-    let mut entity_commands = if options.ui_kit_test {
-        commands.spawn((root, UiKitTestOwned))
-    } else {
-        commands.spawn(root)
-    };
+    ));
+    if options.ui_kit_test {
+        entity_commands.insert(UiKitTestOwned);
+    }
 
     let entity_id = entity_commands.id();
 
@@ -82,6 +79,7 @@ pub fn build_resources_bar(
             parent
                 .spawn((
                     Name::new("HudResourcesRibbon"),
+                    IgnoreScroll(BVec2::new(false, true)),
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(HUD_RESOURCES_RIBBON_HEIGHT),
@@ -110,6 +108,7 @@ pub fn build_resources_bar(
                             font_size: 20.0,
                             ..default()
                         },
+                        hud_text_shadow_light_fg(),
                         TextColor(Color::WHITE),
                         Node {
                             width: Val::Percent(100.0),
@@ -117,7 +116,7 @@ pub fn build_resources_bar(
                             justify_content: JustifyContent::FlexStart,
                             align_items: AlignItems::Center,
                             position_type: PositionType::Relative,
-                            padding: UiRect::left(Val::Px(30.0)),
+                            padding: hud_ribbon_label_padding(),
                             ..default()
                         },
                     ));
@@ -169,7 +168,7 @@ pub fn build_resources_bar(
                         min_width: Val::Px(HUD_ROW_MIN_WIDTH),
                         min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
                         padding: UiRect::new(
-                            Val::Px(HUD_FOOD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0),
+                            Val::Px(HUD_GOLD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0),
                             Val::Px(10.0),
                             Val::Px(10.0),
                             Val::Px(10.0),
@@ -185,11 +184,11 @@ pub fn build_resources_bar(
                     row.spawn((
                         Name::new("HudGoldIconRoot"),
                         Node {
-                            width: Val::Px(HUD_FOOD_ICON_SIZE),
-                            height: Val::Px(HUD_FOOD_ICON_SIZE),
+                            width: Val::Px(HUD_GOLD_ICON_SIZE),
+                            height: Val::Px(HUD_GOLD_ICON_SIZE),
                             position_type: PositionType::Absolute,
                             left: Val::Px(HUD_RESOURCE_ROW_ICON_LEFT),
-                            top: Val::Px((HUD_RESOURCES_ROW_HEIGHT - HUD_FOOD_ICON_SIZE) * 0.5),
+                            top: Val::Px((HUD_RESOURCES_ROW_HEIGHT - HUD_GOLD_ICON_SIZE) * 0.5),
                             ..default()
                         },
                     ))
@@ -242,6 +241,7 @@ pub fn build_resources_bar(
                             ..default()
                         },
                         LineHeight::RelativeToFont(1.15),
+                        hud_text_shadow_light_fg(),
                         TextColor(HUD_TEXT_STONE_BUTTON),
                     ));
                 });
@@ -279,8 +279,11 @@ pub fn build_resources_bar(
                         "ResourceEditModalRibbon",
                         HUD_RIBBON_HEIGHT,
                         6.0,
-                        UiRect::ZERO,
+                        hud_ribbon_label_padding(),
                         16.0,
+                        false,
+                        RibbonLabelStyle::default(),
+                        None,
                     );
                     modal.spawn((
                         ResourceEditModalTitle,
@@ -290,6 +293,7 @@ pub fn build_resources_bar(
                             font_size: 22.0,
                             ..default()
                         },
+                        hud_text_shadow_dark_fg(),
                         TextColor(HUD_TEXT_PARCHMENT_TITLE),
                     ));
                     modal.spawn((
@@ -300,6 +304,7 @@ pub fn build_resources_bar(
                             font_size: 26.0,
                             ..default()
                         },
+                        hud_text_shadow_light_fg(),
                         TextColor(Color::srgb(0.92, 0.90, 0.86)),
                         Node {
                             padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(8.0)),
@@ -319,6 +324,7 @@ pub fn build_resources_bar(
                             font_size: 15.0,
                             ..default()
                         },
+                        hud_text_shadow_dark_fg(),
                         TextColor(HUD_TEXT_PARCHMENT_MUTED),
                     ));
                     modal
@@ -358,6 +364,7 @@ pub fn build_resources_bar(
                                             font_size: 18.0,
                                             ..default()
                                         },
+                                        hud_text_shadow_light_fg(),
                                         TextColor(HUD_TEXT_STONE_BUTTON),
                                     ));
                                 });
@@ -391,6 +398,7 @@ pub fn build_resources_bar(
                                             font_size: 18.0,
                                             ..default()
                                         },
+                                        hud_text_shadow_light_fg(),
                                         TextColor(HUD_TEXT_STONE_BUTTON),
                                     ));
                                 });
@@ -401,21 +409,14 @@ pub fn build_resources_bar(
                 parent
                     .spawn((
                         Name::new("HudDevModeRow"),
-                        DevModeToggleButton,
-                        UiPointerBlocker,
-                        Button,
-                        Interaction::default(),
-                        FocusPolicy::Block,
-                        HudTinySwordsBlueButton,
-                        ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                            .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
                         Node {
+                            width: Val::Percent(100.0),
                             min_width: Val::Px(HUD_ROW_MIN_WIDTH),
                             min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                             border: UiRect::ZERO,
                             align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(12.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
@@ -423,14 +424,29 @@ pub fn build_resources_bar(
                     ))
                     .with_children(|row| {
                         row.spawn((
+                            Name::new("HudDevModeCheckbox"),
+                            DevModeToggleButton,
+                            Checkbox::default(),
+                            observe(checkbox_self_update),
+                            FocusPolicy::Block,
+                            Node {
+                                min_width: Val::Px(32.0),
+                                min_height: Val::Px(32.0),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                        ));
+                        row.spawn((
                             DevModeToggleText,
-                            Text::new("Dev Mode: Off"),
+                            Text::new("Dev Mode"),
                             TextFont {
                                 font: ui_assets.font.clone(),
                                 font_size: HUD_ROW_FONT_SIZE,
                                 ..default()
                             },
                             LineHeight::RelativeToFont(1.2),
+                            hud_text_shadow_light_fg(),
                             TextColor(HUD_TEXT_STONE_BUTTON),
                         ));
                     });
@@ -462,7 +478,8 @@ pub fn build_resources_bar(
                             ..default()
                         },
                         LineHeight::RelativeToFont(1.0),
-                        TextColor(Color::srgb(0.98, 0.88, 0.66)),
+                        hud_text_shadow_dark_fg(),
+                        TextColor(HUD_TEXT_PARCHMENT_BODY),
                     ));
                 });
 
@@ -508,6 +525,7 @@ pub fn build_resources_bar(
                                         font_size: 16.0,
                                         ..default()
                                     },
+                                    hud_text_shadow_light_fg(),
                                     TextColor(HUD_TEXT_STONE_BUTTON),
                                 ));
                             });

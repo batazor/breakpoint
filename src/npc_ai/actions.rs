@@ -1,15 +1,19 @@
 use super::*;
 
+use crate::map::MapGridDimensions;
+
 pub(super) fn apply_npc_intent_system(
     mut commands: Commands,
     time: Res<Time>,
     npc_intents: Query<&NpcUtilityIntent>,
     intent_history: Query<&NpcIntentHistory>,
+    need_tuning: Query<Option<&NpcNeedTuning>>,
     mut query: Query<(&Actor, &mut ActionState, &SetNpcIntent)>,
 ) {
     let now_secs = time.elapsed_secs_f64();
 
     for (Actor(actor), mut state, action) in &mut query {
+        let tuning = need_tuning.get(*actor).ok().flatten();
         match *state {
             ActionState::Requested => {
                 if should_delay_intent_switch(
@@ -17,6 +21,7 @@ pub(super) fn apply_npc_intent_system(
                     intent_history.get(*actor).ok(),
                     action.kind,
                     now_secs,
+                    tuning,
                 ) {
                     *state = ActionState::Executing;
                 } else {
@@ -30,6 +35,7 @@ pub(super) fn apply_npc_intent_system(
                     intent_history.get(*actor).ok(),
                     action.kind,
                     now_secs,
+                    tuning,
                 ) {
                     record_intent_change(&mut commands, *actor, action.kind, now_secs);
                     *state = ActionState::Success;
@@ -48,11 +54,13 @@ pub(super) fn maintain_npc_intent_system(
     time: Res<Time>,
     npc_intents: Query<&NpcUtilityIntent>,
     intent_history: Query<&NpcIntentHistory>,
+    need_tuning: Query<Option<&NpcNeedTuning>>,
     mut query: Query<(&Actor, &mut ActionState, &MaintainNpcIntent)>,
 ) {
     let now_secs = time.elapsed_secs_f64();
 
     for (Actor(actor), mut state, action) in &mut query {
+        let tuning = need_tuning.get(*actor).ok().flatten();
         match *state {
             ActionState::Requested => {
                 record_intent_change(&mut commands, *actor, action.kind, now_secs);
@@ -69,6 +77,7 @@ pub(super) fn maintain_npc_intent_system(
                         intent_history.get(*actor).ok(),
                         action.kind,
                         now_secs,
+                        tuning,
                     ) {
                         record_intent_change(&mut commands, *actor, action.kind, now_secs);
                     }
@@ -171,6 +180,7 @@ pub(super) fn wait_for_farm_interruption_system(
     mut commands: Commands,
     time: Res<Time>,
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     npc_intents: Query<&NpcUtilityIntent>,
@@ -236,6 +246,7 @@ pub(super) fn wait_for_farm_interruption_system(
                         &hostile_buildings,
                         &faction_diplomacy,
                         &faction_power,
+                        &map_grid,
                     );
 
                 if should_interrupt {
@@ -280,6 +291,7 @@ pub(super) fn wait_for_work_economy_interruption_system(
     mut commands: Commands,
     time: Res<Time>,
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     npc_intents: Query<&NpcUtilityIntent>,
@@ -348,6 +360,7 @@ pub(super) fn wait_for_work_economy_interruption_system(
                         &hostile_buildings,
                         &faction_diplomacy,
                         &faction_power,
+                        &map_grid,
                     );
 
                 if should_interrupt {

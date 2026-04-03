@@ -1,3 +1,7 @@
+use avian2d::{
+    math::{AdjustPrecision as _, AsF32 as _},
+    prelude::*,
+};
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 use game_types::{LookDirection, MoveSpeed, TamedBy};
@@ -14,7 +18,7 @@ use crate::{
     gold::{GoldMine, GoldNode},
     hud::{DeveloperMode, HudPointerBlock, LocalPlayerId, NpcContextMenuState, SelectedActor},
     inventory::{spawn_world_item, Inventory, ItemKind, ItemStack, WorldItem},
-    map::{MapRootEntity, TileKind, TileMap, cell_center_local, world_pos_to_cell},
+    map::{MapGridDimensions, MapRootEntity, TileKind, TileMap, cell_center_local, world_pos_to_cell},
     npc_ai::{NpcCombatNavPlan, NpcUtilityIntent, NpcUtilityIntentKind},
     npc_balance::{HUNGER_SEEK_THRESHOLD, MOOD_BREAK_THRESHOLD, MOOD_SOCIAL_THRESHOLD},
     npcs::{
@@ -30,21 +34,40 @@ use crate::{
     time_of_day::GameClock,
     vision::HoveredActor,
 };
+use crate::physics::{
+    GAME_LAYER_WORLD_BLOCK, NpcMovementSlideChild, NpcMovementSlideCollider,
+};
 use sheep::MoverOccupancy;
 
 use crate::buildings::ConstructionPlacementState;
+use crate::buildings::{building_definition, CONSTRUCTION_SITE_WORK_RANGE};
 
 const NAV_CHUNK_SIZE: u32 = 8;
 const NPC_HOME_STEP_MIN_SECS: f32 = 0.18;
 const NPC_RAID_STEP_MIN_SECS: f32 = 0.16;
 const NPC_SLEEP_EXHAUSTED_THRESHOLD: f32 = 10.0;
+/// Matches `SLEEP_WAKE_THRESHOLD` in `npcs`: at or above this rest, do not path to bed while awake.
+const NPC_SLEEP_REST_FULL_THRESHOLD: f32 = 92.0;
 pub(crate) const ARCHER_ALERT_RANGE_CELLS: f32 = 9.0;
-pub(crate) const ARCHER_RETREAT_RANGE_CELLS: f32 = 2.25;
+/// Вход в режим «отступаю» (клетки).
+pub(crate) const ARCHER_RETREAT_ENTER_CELLS: f32 = 2.25;
+/// Пока отступаем, не выходим из режима, пока враг не дальше (гистерезис).
+pub(crate) const ARCHER_RETREAT_RELEASE_CELLS: f32 = 3.15;
 pub(crate) const ARCHER_HOLD_RANGE_MIN_CELLS: f32 = 2.8;
 pub(crate) const ARCHER_HOLD_RANGE_MAX_CELLS: f32 = 4.9;
+/// Расширение коридора «стою и стреляю», пока держим hold-защёлку.
+pub(crate) const ARCHER_HOLD_HYSTERESIS_CELLS: f32 = 0.5;
 pub(crate) const ARCHER_SUPPORT_RADIUS_CELLS: f32 = 5.0;
-pub(crate) const LANCER_ALERT_RANGE_CELLS: f32 = 10.0;
+pub(crate) const LANCER_ENGAGE_ENTER_CELLS: f32 = 10.0;
+pub(crate) const LANCER_ENGAGE_RELEASE_CELLS: f32 = 11.35;
 pub(crate) const LANCER_ARCHER_COVER_RADIUS_CELLS: f32 = 6.0;
+
+/// Квадрат допуска по цели пути (мир): ~1 клетка — не перепахиваем при дрожании цели.
+pub const NPC_NAV_PATH_GOAL_SLACK_SQ: f32 = 32.0 * 32.0;
+/// Если цель ушла дальше — пересчёт сразу, без ожидания cooldown.
+pub const NPC_NAV_PATH_FORCE_REPATH_SQ: f32 = (32.0_f32 * 2.2_f32) * (32.0_f32 * 2.2_f32);
+/// Минимум секунд между запросами pathfind при «среднем» сдвиге цели.
+pub const NPC_NAV_MIN_PATHFIND_INTERVAL_SECS: f32 = 0.38;
 
 #[derive(Component)]
 pub struct MainNavigationGrid;
@@ -61,32 +84,39 @@ pub struct NpcWaypointPath {
     pub waypoints: VecDeque<Vec2>,
 }
 
+/// Throttles pathfind spam when the tactical goal jitters slightly.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcNavPathPolicy {
+    pub last_pathfind_request_at: f32,
+}
+
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct ManualMoveOrder;
 
 #[derive(Component)]
 pub struct ManualMoveOrderMarker;
 
-fn nav_target_cell(target: &NpcNavTarget) -> Option<IVec2> {
-    world_pos_to_cell(target.position)
+fn nav_target_cell(target: &NpcNavTarget, grid: &MapGridDimensions) -> Option<IVec2> {
+    world_pos_to_cell(target.position, grid)
 }
 
 fn same_nav_target(target: &NpcNavTarget, goal: NpcMotionGoal, position: Vec2) -> bool {
     target.goal == goal && target.position.distance_squared(position) <= 0.01
 }
 
-fn motion_segment_end(next: IVec2, target: &NpcNavTarget) -> Vec2 {
-    match nav_target_cell(target) {
+fn motion_segment_end(next: IVec2, target: &NpcNavTarget, grid: &MapGridDimensions) -> Vec2 {
+    match nav_target_cell(target, grid) {
         Some(target_cell) if target_cell == next => target.position,
-        _ => cell_center_local(next),
+        _ => cell_center_local(next, grid),
     }
 }
 
-fn waypoint_position(step: UVec3) -> Vec2 {
-    cell_center_local(IVec2::new(step.x as i32, step.y as i32))
+fn waypoint_position(step: UVec3, grid: &MapGridDimensions) -> Vec2 {
+    cell_center_local(IVec2::new(step.x as i32, step.y as i32), grid)
 }
 
-fn path_cell_line(from: IVec2, to: IVec2) -> Vec<IVec2> {
+/// Клетки на отрезке между двумя клетками (Брезенхем).
+pub fn path_cell_line(from: IVec2, to: IVec2) -> Vec<IVec2> {
     let mut cells = Vec::new();
     let mut x0 = from.x;
     let mut y0 = from.y;
@@ -117,11 +147,16 @@ fn path_cell_line(from: IVec2, to: IVec2) -> Vec<IVec2> {
     cells
 }
 
-fn has_ground_line_of_sight(tilemap: &TileMap, from: Vec2, to: Vec2) -> bool {
-    let Some(from_cell) = world_pos_to_cell(from) else {
+fn has_ground_line_of_sight(
+    tilemap: &TileMap,
+    from: Vec2,
+    to: Vec2,
+    grid: &MapGridDimensions,
+) -> bool {
+    let Some(from_cell) = world_pos_to_cell(from, grid) else {
         return false;
     };
-    let Some(to_cell) = world_pos_to_cell(to) else {
+    let Some(to_cell) = world_pos_to_cell(to, grid) else {
         return false;
     };
     path_cell_line(from_cell, to_cell).into_iter().all(|cell| {
@@ -131,7 +166,11 @@ fn has_ground_line_of_sight(tilemap: &TileMap, from: Vec2, to: Vec2) -> bool {
     })
 }
 
-fn smooth_ground_waypoints(tilemap: &TileMap, waypoints: VecDeque<Vec2>) -> VecDeque<Vec2> {
+fn smooth_ground_waypoints(
+    tilemap: &TileMap,
+    waypoints: VecDeque<Vec2>,
+    grid: &MapGridDimensions,
+) -> VecDeque<Vec2> {
     let points: Vec<Vec2> = waypoints.into_iter().collect();
     if points.len() <= 2 {
         return points.into_iter().collect();
@@ -144,7 +183,7 @@ fn smooth_ground_waypoints(tilemap: &TileMap, waypoints: VecDeque<Vec2>) -> VecD
     while anchor + 1 < points.len() {
         let mut furthest = anchor + 1;
         for candidate in ((anchor + 1)..points.len()).rev() {
-            if has_ground_line_of_sight(tilemap, points[anchor], points[candidate]) {
+            if has_ground_line_of_sight(tilemap, points[anchor], points[candidate], grid) {
                 furthest = candidate;
                 break;
             }
@@ -170,8 +209,9 @@ fn truncate_segment_for_dynamic_occupancy(
     desired_end: Vec2,
     occupancy: &MoverOccupancy,
     ancient_artifacts: &Query<&BuildingFootprint, With<AncientArtifact>>,
+    grid: &MapGridDimensions,
 ) -> Option<(IVec2, Vec2, bool)> {
-    let desired_cell = world_pos_to_cell(desired_end)?;
+    let desired_cell = world_pos_to_cell(desired_end, grid)?;
     if desired_cell == current {
         return Some((current, desired_end, false));
     }
@@ -198,7 +238,7 @@ fn truncate_segment_for_dynamic_occupancy(
     let end = if reached_desired {
         desired_end
     } else {
-        cell_center_local(furthest_free)
+        cell_center_local(furthest_free, grid)
     };
     Some((furthest_free, end, reached_desired))
 }
@@ -208,7 +248,7 @@ fn worker_has_intent(
     utility_intent: Option<&NpcUtilityIntent>,
     expected: NpcUtilityIntentKind,
 ) -> bool {
-    matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+    matches!(kind, NpcKind::Settler | NpcKind::Goblin)
         && utility_intent.is_some_and(|intent| intent.kind == expected)
 }
 
@@ -247,14 +287,15 @@ pub fn issue_manual_move_order(
     local_player: Res<LocalPlayerId>,
     dev_mode: Res<DeveloperMode>,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     ui_blockers: Query<&Interaction, With<crate::hud::UiPointerBlocker>>,
     cats: Query<(), With<crate::cats::Cat>>,
-    mut inv_and_drop: ParamSet<(
+    mut npc_queries: ParamSet<(
         Query<&mut Inventory, With<Npc>>,
         Query<&NpcWorldItemDrop, With<Npc>>,
+        Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
     )>,
-    npcs: Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
 ) {
     let ui_blocks_click = ui_blockers
         .iter()
@@ -275,20 +316,24 @@ pub fn issue_manual_move_order(
     let (Some(actor), Some(target_cell)) = (selected_actor.0, hovered.0) else {
         return;
     };
-    let Ok((entity, owner, map_cell, can_swim)) = npcs.get(actor) else {
-        return;
+    let (entity, owner_id, npc_cell, can_swim_here) = {
+        let p2 = npc_queries.p2();
+        let Ok((e, owner, map_cell, can_swim)) = p2.get(actor) else {
+            return;
+        };
+        (e, owner.0, map_cell.0, can_swim.is_some())
     };
-    if owner.0 != local_player.0 && !dev_mode.0 {
+    if owner_id != local_player.0 && !dev_mode.0 {
         return;
     }
 
-    let refund_stack = inv_and_drop
+    let refund_stack = npc_queries
         .p1()
         .get(entity)
         .ok()
         .map(|d| d.stack);
     if let Some(stack) = refund_stack {
-        if let Ok(mut inv) = inv_and_drop.p0().get_mut(entity) {
+        if let Ok(mut inv) = npc_queries.p0().get_mut(entity) {
             let _ = inv.add_item(stack.kind, stack.amount);
         }
         commands
@@ -297,40 +342,44 @@ pub fn issue_manual_move_order(
             .remove::<ManualMoveOrder>()
             .remove::<NpcNavTarget>()
             .remove::<NpcWaypointPath>()
+            .remove::<NpcNavPathPolicy>()
             .remove::<Pathfind>()
             .remove::<NextPos>();
     }
 
-    if target_cell == map_cell.0 {
+    if target_cell == npc_cell {
         commands
             .entity(entity)
             .remove::<ManualMoveOrder>()
             .remove::<NpcNavTarget>()
             .remove::<NpcWaypointPath>()
+            .remove::<NpcNavPathPolicy>()
             .remove::<Pathfind>()
             .remove::<NextPos>();
         return;
     }
-    if !can_npc_move_to_cell(&tilemap, &occupancy, target_cell, can_swim.is_some()) {
+    if !can_npc_move_to_cell(&tilemap, &occupancy, target_cell, can_swim_here) {
         return;
     }
 
     commands.entity(entity).insert((
         ManualMoveOrder,
         NpcNavTarget {
-            position: cell_center_local(target_cell),
+            position: cell_center_local(target_cell, &map_grid),
             goal: NpcMotionGoal::ManualOrder,
         },
     ));
     commands
         .entity(entity)
         .remove::<NpcWaypointPath>()
+        .remove::<NpcNavPathPolicy>()
         .remove::<Pathfind>()
         .remove::<NextPos>();
 }
 
 pub fn clear_completed_manual_move_orders(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     q: Query<
         (
             Entity,
@@ -353,12 +402,13 @@ pub fn clear_completed_manual_move_orders(
             commands.entity(entity).remove::<ManualMoveOrder>();
             continue;
         }
-        let Some(target_cell) = nav_target_cell(target) else {
+        let Some(target_cell) = nav_target_cell(target, &map_grid) else {
             commands
                 .entity(entity)
                 .remove::<ManualMoveOrder>()
                 .remove::<NpcNavTarget>()
                 .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>()
                 .remove::<Pathfind>()
                 .remove::<NextPos>();
             continue;
@@ -374,6 +424,7 @@ pub fn clear_completed_manual_move_orders(
                 .remove::<ManualMoveOrder>()
                 .remove::<NpcNavTarget>()
                 .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>()
                 .remove::<Pathfind>()
                 .remove::<NextPos>();
         }
@@ -449,6 +500,7 @@ pub fn setup_navigation_grid(mut commands: Commands, tilemap: Res<TileMap>) {
 
 pub fn rebuild_navigation_grid(
     tilemap: Res<TileMap>,
+    map_dims: Res<MapGridDimensions>,
     grid: Single<&mut CardinalGrid, With<MainNavigationGrid>>,
     buildings: Query<
         &BuildingFootprint,
@@ -488,22 +540,24 @@ pub fn rebuild_navigation_grid(
     changed_rocks: Query<(), (With<Rock>, Added<Rock>)>,
     changed_gold: Query<(), (With<GoldNode>, Added<GoldNode>)>,
     changed_gold_mines: Query<(), (With<GoldMine>, Added<GoldMine>)>,
-    mut removed_buildings: RemovedComponents<Building>,
-    mut removed_sites: RemovedComponents<ConstructionSite>,
-    mut removed_rocks: RemovedComponents<Rock>,
-    mut removed_gold: RemovedComponents<GoldNode>,
-    mut removed_gold_mines: RemovedComponents<GoldMine>,
+    mut removed: ParamSet<(
+        RemovedComponents<Building>,
+        RemovedComponents<ConstructionSite>,
+        RemovedComponents<Rock>,
+        RemovedComponents<GoldNode>,
+        RemovedComponents<GoldMine>,
+    )>,
 ) {
     let dirty = !changed_buildings.is_empty()
         || !changed_sites.is_empty()
         || !changed_rocks.is_empty()
         || !changed_gold.is_empty()
         || !changed_gold_mines.is_empty()
-        || removed_buildings.read().next().is_some()
-        || removed_sites.read().next().is_some()
-        || removed_rocks.read().next().is_some()
-        || removed_gold.read().next().is_some()
-        || removed_gold_mines.read().next().is_some();
+        || removed.p0().read().next().is_some()
+        || removed.p1().read().next().is_some()
+        || removed.p2().read().next().is_some()
+        || removed.p3().read().next().is_some()
+        || removed.p4().read().next().is_some();
     if !dirty {
         return;
     }
@@ -512,8 +566,8 @@ pub fn rebuild_navigation_grid(
     apply_static_nav(&mut grid, &tilemap);
     apply_footprint_blocks(&mut grid, &buildings);
     apply_footprint_blocks(&mut grid, &construction_sites);
-    apply_transform_blocks(&mut grid, &rocks);
-    apply_transform_blocks(&mut grid, &gold);
+    apply_transform_blocks(&mut grid, &rocks, &map_dims);
+    apply_transform_blocks(&mut grid, &gold, &map_dims);
     grid.build();
 }
 
@@ -546,12 +600,15 @@ where
     }
 }
 
-fn apply_transform_blocks<F>(grid: &mut CardinalGrid, transforms: &Query<&Transform, F>)
-where
+fn apply_transform_blocks<F>(
+    grid: &mut CardinalGrid,
+    transforms: &Query<&Transform, F>,
+    map_grid: &MapGridDimensions,
+) where
     F: bevy::ecs::query::QueryFilter,
 {
     for tf in transforms.iter() {
-        if let Some(cell) = world_pos_to_cell(tf.translation.truncate()) {
+        if let Some(cell) = world_pos_to_cell(tf.translation.truncate(), map_grid) {
             grid.set_nav(UVec3::new(cell.x as u32, cell.y as u32, 0), Nav::Impassable);
         }
     }
@@ -583,6 +640,7 @@ pub fn sync_sheep_navigation_agents(
 
 pub fn sync_npc_sleep_navigation_targets(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     houses: Query<
         &BuildingFootprint,
         (
@@ -607,11 +665,27 @@ pub fn sync_npc_sleep_navigation_targets(
         let sleep_intent_active =
             utility_intent.is_some_and(|intent| intent.kind == NpcUtilityIntentKind::Sleep);
 
+        // Rested enough while awake: drop path-to-bed; no point going home to sleep.
+        if !sleep.sleeping
+            && sleep.rest >= NPC_SLEEP_REST_FULL_THRESHOLD
+            && matches!(nav_target, Some(target) if target.goal == NpcMotionGoal::SleepHome)
+        {
+            commands
+                .entity(entity)
+                .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>()
+                .remove::<NpcNavTarget>()
+                .remove::<Pathfind>()
+                .remove::<NextPos>();
+            continue;
+        }
+
         if sleep.rest <= NPC_SLEEP_EXHAUSTED_THRESHOLD {
             if matches!(nav_target, Some(target) if target.goal == NpcMotionGoal::SleepHome) {
                 commands
                     .entity(entity)
                     .remove::<NpcWaypointPath>()
+                    .remove::<NpcNavPathPolicy>()
                     .remove::<NpcNavTarget>()
                     .remove::<Pathfind>()
                     .remove::<NextPos>();
@@ -624,6 +698,7 @@ pub fn sync_npc_sleep_navigation_targets(
                 commands
                     .entity(entity)
                     .remove::<NpcWaypointPath>()
+                    .remove::<NpcNavPathPolicy>()
                     .remove::<NpcNavTarget>()
                     .remove::<Pathfind>()
                     .remove::<NextPos>();
@@ -636,6 +711,7 @@ pub fn sync_npc_sleep_navigation_targets(
                 commands
                     .entity(entity)
                     .remove::<NpcWaypointPath>()
+                    .remove::<NpcNavPathPolicy>()
                     .remove::<NpcNavTarget>()
                     .remove::<Pathfind>()
                     .remove::<NextPos>();
@@ -650,6 +726,7 @@ pub fn sync_npc_sleep_navigation_targets(
                 commands
                     .entity(entity)
                     .remove::<NpcWaypointPath>()
+                    .remove::<NpcNavPathPolicy>()
                     .remove::<NpcNavTarget>()
                     .remove::<Pathfind>()
                     .remove::<NextPos>();
@@ -658,7 +735,7 @@ pub fn sync_npc_sleep_navigation_targets(
         }
 
         let target_cell = nearest_footprint_cell(footprint, cell.0);
-        let target_position = cell_center_local(target_cell);
+        let target_position = cell_center_local(target_cell, &map_grid);
         if nav_target.is_none_or(|target| {
             !same_nav_target(target, NpcMotionGoal::SleepHome, target_position)
         }) {
@@ -674,6 +751,7 @@ pub fn sync_npc_free_time_navigation_targets(
     mut commands: Commands,
     clock: Res<GameClock>,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     residences: Query<
         &BuildingFootprint,
@@ -725,7 +803,7 @@ pub fn sync_npc_free_time_navigation_targets(
     {
         let mood_break_threshold = tuned_threshold(need_tuning, MOOD_BREAK_THRESHOLD);
         let mood_social_threshold = tuned_threshold(need_tuning, MOOD_SOCIAL_THRESHOLD);
-        let scheduled_free = if matches!(kind, NpcKind::Pawn | NpcKind::Goblin) {
+        let scheduled_free = if matches!(kind, NpcKind::Settler | NpcKind::Goblin) {
             worker_has_intent(*kind, utility_intent, NpcUtilityIntentKind::Break)
         } else {
             matches!(schedule.activity_at(current_hour), ScheduleActivity::Free)
@@ -772,11 +850,11 @@ pub fn sync_npc_free_time_navigation_targets(
             !same_nav_target(
                 target,
                 NpcMotionGoal::FreeTime,
-                cell_center_local(target_cell),
+                cell_center_local(target_cell, &map_grid),
             )
         }) {
             commands.entity(entity).insert(NpcNavTarget {
-                position: cell_center_local(target_cell),
+                position: cell_center_local(target_cell, &map_grid),
                 goal: NpcMotionGoal::FreeTime,
             });
         }
@@ -812,6 +890,7 @@ fn nearest_companion_cell(
 pub fn sync_npc_food_navigation_targets(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     stockpiles: Query<(&PlayerId, &Stockpile), With<Player>>,
     world_food: Query<(&Transform, &ItemStack), With<WorldItem>>,
@@ -872,7 +951,7 @@ pub fn sync_npc_food_navigation_targets(
     ) in &q
     {
         let hunger_seek_threshold = tuned_threshold(need_tuning, HUNGER_SEEK_THRESHOLD);
-        let needs_food = if matches!(kind, NpcKind::Pawn) {
+        let needs_food = if matches!(kind, NpcKind::Settler) {
             !sleep.sleeping
                 && worker_has_intent(*kind, utility_intent, NpcUtilityIntentKind::AcquireFood)
                 && inventory.count(ItemKind::Food) == 0
@@ -905,7 +984,7 @@ pub fn sync_npc_food_navigation_targets(
         let world_food_target = world_food
             .iter()
             .filter(|(_, stack)| stack.kind == ItemKind::Food && stack.amount > 0)
-            .filter_map(|(tf, _)| world_pos_to_cell(tf.translation.truncate()))
+            .filter_map(|(tf, _)| world_pos_to_cell(tf.translation.truncate(), &map_grid))
             .min_by_key(|target_cell| {
                 let delta = *target_cell - cell.0;
                 delta.x.abs() + delta.y.abs()
@@ -931,7 +1010,7 @@ pub fn sync_npc_food_navigation_targets(
             .filter_map(|(_, sheep_cell, tf, _, _)| {
                 sheep_cell
                     .map(|cell| cell.0)
-                    .or_else(|| world_pos_to_cell(tf.translation.truncate()))
+                    .or_else(|| world_pos_to_cell(tf.translation.truncate(), &map_grid))
             })
             .min_by_key(|target_cell| {
                 let delta = *target_cell - cell.0;
@@ -941,7 +1020,7 @@ pub fn sync_npc_food_navigation_targets(
         let duck_target = if can_swim.is_some() {
             ducks_q
                 .iter()
-                .filter_map(|tf| world_pos_to_cell(tf.translation.truncate()))
+                .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &map_grid))
                 .min_by_key(|target_cell| {
                     let delta = *target_cell - cell.0;
                     delta.x.abs() + delta.y.abs()
@@ -984,11 +1063,11 @@ pub fn sync_npc_food_navigation_targets(
             !same_nav_target(
                 target,
                 NpcMotionGoal::AcquireFood,
-                cell_center_local(target_cell),
+                cell_center_local(target_cell, &map_grid),
             )
         }) {
             commands.entity(entity).insert(NpcNavTarget {
-                position: cell_center_local(target_cell),
+                position: cell_center_local(target_cell, &map_grid),
                 goal: NpcMotionGoal::AcquireFood,
             });
         }
@@ -997,6 +1076,7 @@ pub fn sync_npc_food_navigation_targets(
 
 pub fn sync_npc_farming_navigation_targets(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     q: Query<
         (
             Entity,
@@ -1016,7 +1096,7 @@ pub fn sync_npc_farming_navigation_targets(
             continue;
         };
         let worker_farm_intent = match kind {
-            NpcKind::Pawn => worker_has_intent(*kind, utility_intent, NpcUtilityIntentKind::Farm),
+            NpcKind::Settler => worker_has_intent(*kind, utility_intent, NpcUtilityIntentKind::Farm),
             NpcKind::Goblin => utility_intent.is_some_and(|intent| {
                 intent.kind == NpcUtilityIntentKind::WorkEconomy
                     || (intent.kind == NpcUtilityIntentKind::ForageFood
@@ -1024,7 +1104,7 @@ pub fn sync_npc_farming_navigation_targets(
             }),
             _ => true,
         };
-        if matches!(kind, NpcKind::Pawn | NpcKind::Goblin) && !worker_farm_intent {
+        if matches!(kind, NpcKind::Settler | NpcKind::Goblin) && !worker_farm_intent {
             clear_navigation_goal(&mut commands, entity, nav_target, NpcMotionGoal::Farm);
             continue;
         }
@@ -1044,12 +1124,154 @@ pub fn sync_npc_farming_navigation_targets(
             !same_nav_target(
                 target,
                 NpcMotionGoal::Farm,
-                cell_center_local(task.target_cell),
+                cell_center_local(task.target_cell, &map_grid),
             )
         }) {
             commands.entity(entity).insert(NpcNavTarget {
-                position: cell_center_local(task.target_cell),
+                position: cell_center_local(task.target_cell, &map_grid),
                 goal: NpcMotionGoal::Farm,
+            });
+        }
+    }
+}
+
+/// Пехотинцы и гоблины идут к ближайшей незавершённой стройплощадке союзника (в рабочие часы).
+pub fn sync_npc_construction_navigation_targets(
+    mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
+    clock: Res<GameClock>,
+    sites: Query<(&ConstructionSite, &BuildingFootprint), With<ConstructionSite>>,
+    diplomacy_q: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
+    power_q: Query<(&PlayerId, &FactionPower), With<Player>>,
+    q: Query<
+        (
+            Entity,
+            &PlayerId,
+            &MapCell,
+            &Transform,
+            &NpcKind,
+            &Sleep,
+            &WorkSchedule,
+            Option<&NpcUtilityIntent>,
+            Option<&NpcFarmingTask>,
+            Option<&NpcNavTarget>,
+            Option<&NpcMotion>,
+        ),
+        (With<Npc>, Without<ManualMoveOrder>),
+    >,
+) {
+    let current_hour = clock.current_hour_slot();
+    let work_range_sq = CONSTRUCTION_SITE_WORK_RANGE * CONSTRUCTION_SITE_WORK_RANGE;
+    let site_rows: Vec<_> = sites.iter().collect();
+
+    for (
+        entity,
+        owner,
+        cell,
+        tf,
+        kind,
+        sleep,
+        schedule,
+        utility_intent,
+        farming_task,
+        nav_target,
+        motion,
+    ) in &q
+    {
+        if farming_task.is_some() {
+            clear_navigation_goal(
+                &mut commands,
+                entity,
+                nav_target,
+                NpcMotionGoal::Construction,
+            );
+            continue;
+        }
+        if motion.is_some_and(|m| {
+            matches!(
+                m.goal,
+                NpcMotionGoal::Raid
+                    | NpcMotionGoal::Tactical
+                    | NpcMotionGoal::AcquireFood
+                    | NpcMotionGoal::Farm
+            )
+        }) {
+            clear_navigation_goal(
+                &mut commands,
+                entity,
+                nav_target,
+                NpcMotionGoal::Construction,
+            );
+            continue;
+        }
+        if sleep.sleeping || !matches!(schedule.activity_at(current_hour), ScheduleActivity::Work) {
+            clear_navigation_goal(
+                &mut commands,
+                entity,
+                nav_target,
+                NpcMotionGoal::Construction,
+            );
+            continue;
+        }
+
+        let mut best: Option<(i32, Vec2)> = None;
+        for (site, fp) in &site_rows {
+            if !matches!(
+                effective_ai_status_between(*owner, site.owner, &diplomacy_q, &power_q),
+                FactionDiplomacyStatus::Ally
+            ) {
+                continue;
+            }
+            let definition = building_definition(site.kind);
+            if site.progress_secs >= definition.build_time_secs {
+                continue;
+            }
+            if matches!(kind, NpcKind::Goblin)
+                && !utility_intent
+                    .is_some_and(|intent| intent.kind == NpcUtilityIntentKind::WorkEconomy)
+            {
+                continue;
+            }
+
+            let cx = fp.origin.x + (fp.size.x.saturating_sub(1) / 2) as i32;
+            let cy = fp.origin.y + (fp.size.y.saturating_sub(1) / 2) as i32;
+            let center_cell = IVec2::new(cx, cy);
+            let manhattan = (cell.0.x - center_cell.x).abs() + (cell.0.y - center_cell.y).abs();
+            let pos = fp.center_world(&map_grid);
+            match best {
+                None => best = Some((manhattan, pos)),
+                Some((best_m, _)) if manhattan < best_m => best = Some((manhattan, pos)),
+                _ => {}
+            }
+        }
+
+        let Some((_, site_pos)) = best else {
+            clear_navigation_goal(
+                &mut commands,
+                entity,
+                nav_target,
+                NpcMotionGoal::Construction,
+            );
+            continue;
+        };
+
+        let npc_pos = tf.translation.truncate();
+        if npc_pos.distance_squared(site_pos) <= work_range_sq {
+            clear_navigation_goal(
+                &mut commands,
+                entity,
+                nav_target,
+                NpcMotionGoal::Construction,
+            );
+            continue;
+        }
+
+        if nav_target.is_none_or(|target| {
+            !same_nav_target(target, NpcMotionGoal::Construction, site_pos)
+        }) {
+            commands.entity(entity).insert(NpcNavTarget {
+                position: site_pos,
+                goal: NpcMotionGoal::Construction,
             });
         }
     }
@@ -1057,6 +1279,7 @@ pub fn sync_npc_farming_navigation_targets(
 
 pub fn sync_npc_raid_navigation_targets(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     q: Query<
         (
             Entity,
@@ -1072,7 +1295,7 @@ pub fn sync_npc_raid_navigation_targets(
             clear_navigation_goal(&mut commands, entity, nav_target, NpcMotionGoal::Raid);
             continue;
         };
-        let Some(plan_cell) = world_pos_to_cell(plan.position) else {
+        let Some(plan_cell) = world_pos_to_cell(plan.position, &map_grid) else {
             clear_navigation_goal(&mut commands, entity, nav_target, NpcMotionGoal::Raid);
             continue;
         };
@@ -1093,6 +1316,7 @@ pub fn sync_npc_raid_navigation_targets(
 
 pub fn sync_archer_tactical_navigation_targets(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     archers: Query<
         (
             Entity,
@@ -1112,7 +1336,7 @@ pub fn sync_archer_tactical_navigation_targets(
             clear_tactical_navigation(&mut commands, entity, nav_target);
             continue;
         };
-        let Some(plan_cell) = world_pos_to_cell(plan.position) else {
+        let Some(plan_cell) = world_pos_to_cell(plan.position, &map_grid) else {
             clear_tactical_navigation(&mut commands, entity, nav_target);
             continue;
         };
@@ -1133,6 +1357,7 @@ pub fn sync_archer_tactical_navigation_targets(
 
 pub fn sync_lancer_tactical_navigation_targets(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     lancers: Query<
         (
             Entity,
@@ -1147,7 +1372,11 @@ pub fn sync_lancer_tactical_navigation_targets(
     for (entity, cell, combat_plan, nav_target, kind) in &lancers {
         if !matches!(
             kind,
-            NpcKind::Lancer | NpcKind::Warrior | NpcKind::Barrel | NpcKind::Torch
+            NpcKind::Lancer
+                | NpcKind::Warrior
+                | NpcKind::Barrel
+                | NpcKind::Torch
+                | NpcKind::Goblin
         ) {
             continue;
         }
@@ -1155,7 +1384,7 @@ pub fn sync_lancer_tactical_navigation_targets(
             clear_tactical_navigation(&mut commands, entity, nav_target);
             continue;
         };
-        let Some(plan_cell) = world_pos_to_cell(plan.position) else {
+        let Some(plan_cell) = world_pos_to_cell(plan.position, &map_grid) else {
             clear_tactical_navigation(&mut commands, entity, nav_target);
             continue;
         };
@@ -1176,6 +1405,8 @@ pub fn sync_lancer_tactical_navigation_targets(
 
 pub fn request_npc_paths(
     mut commands: Commands,
+    time: Res<Time>,
+    map_grid: Res<MapGridDimensions>,
     q: Query<
         (
             Entity,
@@ -1185,34 +1416,54 @@ pub fn request_npc_paths(
             Option<&NpcMotion>,
             Option<&Pathfind>,
             Option<&CanSwim>,
+            Option<&NpcNavPathPolicy>,
         ),
         With<Npc>,
     >,
 ) {
-    for (entity, cell, target, waypoint_path, motion, pathfind, can_swim) in &q {
-        let Some(target_cell) = nav_target_cell(target) else {
+    let now = time.elapsed_secs();
+    for (entity, cell, target, waypoint_path, motion, pathfind, can_swim, path_policy) in &q {
+        let Some(target_cell) = nav_target_cell(target, &map_grid) else {
             continue;
         };
         if motion.is_some() || cell.0 == target_cell || can_swim.is_some() {
             continue;
         }
-        if waypoint_path
-            .is_some_and(|path| path.goal_position.distance_squared(target.position) <= 0.01)
-        {
+        let goal_drift_sq = waypoint_path
+            .map(|path| path.goal_position.distance_squared(target.position))
+            .unwrap_or(f32::MAX);
+
+        if goal_drift_sq <= NPC_NAV_PATH_GOAL_SLACK_SQ {
             continue;
         }
+
         let desired = UVec3::new(target_cell.x as u32, target_cell.y as u32, 0);
         if pathfind.is_some_and(|pathfind| pathfind.goal == desired) {
             continue;
         }
+
+        let force_repath = goal_drift_sq > NPC_NAV_PATH_FORCE_REPATH_SQ;
+        let cooldown_elapsed = path_policy.is_none_or(|p| {
+            now - p.last_pathfind_request_at >= NPC_NAV_MIN_PATHFIND_INTERVAL_SECS
+        });
+        if !force_repath && !cooldown_elapsed {
+            continue;
+        }
+
         commands.entity(entity).remove::<NpcWaypointPath>();
-        commands.entity(entity).insert(Pathfind::new(desired));
+        commands.entity(entity).insert((
+            Pathfind::new(desired),
+            NpcNavPathPolicy {
+                last_pathfind_request_at: now,
+            },
+        ));
     }
 }
 
 pub fn collect_npc_waypoint_paths(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     q: Query<
         (
             Entity,
@@ -1235,11 +1486,11 @@ pub fn collect_npc_waypoint_paths(
 
         let mut waypoints = VecDeque::new();
         if let Some(next_pos) = next_pos {
-            waypoints.push_back(waypoint_position(next_pos.0));
+            waypoints.push_back(waypoint_position(next_pos.0, &map_grid));
         }
         if let Some(path) = path {
             for step in path.path() {
-                let position = waypoint_position(*step);
+                let position = waypoint_position(*step, &map_grid);
                 if waypoints
                     .back()
                     .is_none_or(|last| last.distance_squared(position) > 0.01)
@@ -1255,7 +1506,7 @@ pub fn collect_npc_waypoint_paths(
             waypoints.push_back(target.position);
         }
 
-        let waypoints = smooth_ground_waypoints(&tilemap, waypoints);
+        let waypoints = smooth_ground_waypoints(&tilemap, waypoints, &map_grid);
 
         commands.entity(entity).insert(NpcWaypointPath {
             goal_position: target.position,
@@ -1272,6 +1523,7 @@ pub fn collect_npc_waypoint_paths(
 pub fn move_swimming_npcs_directly_to_nav_target(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     mut occupancy: ResMut<MoverOccupancy>,
     ancient_artifacts: Query<&BuildingFootprint, With<AncientArtifact>>,
     q: Query<
@@ -1288,7 +1540,7 @@ pub fn move_swimming_npcs_directly_to_nav_target(
     >,
 ) {
     for (entity, move_speed, cell, mut look, target, motion, can_swim) in q {
-        let Some(target_cell) = nav_target_cell(target) else {
+        let Some(target_cell) = nav_target_cell(target, &map_grid) else {
             continue;
         };
         if can_swim.is_none() || motion.is_some() || cell.0 == target_cell {
@@ -1309,8 +1561,8 @@ pub fn move_swimming_npcs_directly_to_nav_target(
             continue;
         }
 
-        let start = cell_center_local(cell.0);
-        let end = motion_segment_end(next, target);
+        let start = cell_center_local(cell.0, &map_grid);
+        let end = motion_segment_end(next, target, &map_grid);
         let direction = (end - start).normalize_or_zero();
         if direction.length_squared() > 0.0001 {
             look.value = direction;
@@ -1318,7 +1570,10 @@ pub fn move_swimming_npcs_directly_to_nav_target(
         let distance = start.distance(end).max(1.0);
         let min_step = match target.goal {
             NpcMotionGoal::SleepHome => NPC_HOME_STEP_MIN_SECS,
-            NpcMotionGoal::FreeTime | NpcMotionGoal::AcquireFood | NpcMotionGoal::Farm => {
+            NpcMotionGoal::FreeTime
+            | NpcMotionGoal::AcquireFood
+            | NpcMotionGoal::Farm
+            | NpcMotionGoal::Construction => {
                 NPC_HOME_STEP_MIN_SECS
             }
             NpcMotionGoal::Raid | NpcMotionGoal::Tactical => NPC_RAID_STEP_MIN_SECS,
@@ -1339,6 +1594,8 @@ pub fn move_swimming_npcs_directly_to_nav_target(
 pub fn advance_npc_motion(
     mut commands: Commands,
     time: Res<Time>,
+    map_grid: Res<MapGridDimensions>,
+    move_slide: MoveAndSlide,
     mut npcs: Query<
         (
             Entity,
@@ -1346,21 +1603,51 @@ pub fn advance_npc_motion(
             &mut Transform,
             &mut AgentPos,
             &mut NpcMotion,
+            Option<&NpcMovementSlideChild>,
         ),
         With<Npc>,
     >,
+    slide_colliders: Query<&Collider, With<NpcMovementSlideCollider>>,
 ) {
-    for (entity, mut cell, mut tf, mut agent_pos, mut motion) in &mut npcs {
+    let delta = time.delta_secs().max(f32::EPSILON);
+    for (entity, mut cell, mut tf, mut agent_pos, mut motion, slide_child) in &mut npcs {
         motion.timer.tick(time.delta());
         let duration = motion.timer.duration().as_secs_f32().max(f32::EPSILON);
         let t = (motion.timer.elapsed_secs() / duration).clamp(0.0, 1.0);
         let eased = t * t * (3.0 - 2.0 * t);
-        let pos = motion.start.lerp(motion.end, eased);
-        tf.translation.x = pos.x;
-        tf.translation.y = pos.y;
+        let target_pos = motion.start.lerp(motion.end, eased);
+        let current = tf.translation.truncate();
+
+        if let Some(NpcMovementSlideChild(slide_e)) = slide_child {
+            if let Ok(collider) = slide_colliders.get(*slide_e) {
+                let velocity = ((target_pos - current) / delta).adjust_precision();
+                let rotation = Rotation::from(tf.rotation).as_radians();
+                let filter = SpatialQueryFilter::from_excluded_entities([entity, *slide_e])
+                    .with_mask(GAME_LAYER_WORLD_BLOCK);
+                let out = move_slide.move_and_slide(
+                    collider,
+                    current.adjust_precision(),
+                    rotation,
+                    velocity,
+                    time.delta(),
+                    &MoveAndSlideConfig::default(),
+                    &filter,
+                    |_| MoveAndSlideHitResponse::Accept,
+                );
+                let p = out.position.f32();
+                tf.translation.x = p.x;
+                tf.translation.y = p.y;
+            } else {
+                tf.translation.x = target_pos.x;
+                tf.translation.y = target_pos.y;
+            }
+        } else {
+            tf.translation.x = target_pos.x;
+            tf.translation.y = target_pos.y;
+        }
 
         if motion.timer.just_finished() {
-            if let Some(arrived_cell) = world_pos_to_cell(motion.end) {
+            if let Some(arrived_cell) = world_pos_to_cell(motion.end, &map_grid) {
                 cell.0 = arrived_cell;
             }
             agent_pos.0 = UVec3::new(cell.0.x as u32, cell.0.y as u32, 0);
@@ -1373,6 +1660,7 @@ pub fn advance_npc_motion(
 
 pub fn follow_npc_waypoint_paths(
     mut commands: Commands,
+    map_grid: Res<MapGridDimensions>,
     mut occupancy: ResMut<MoverOccupancy>,
     ancient_artifacts: Query<&BuildingFootprint, With<AncientArtifact>>,
     mut q: Query<
@@ -1392,13 +1680,19 @@ pub fn follow_npc_waypoint_paths(
         if waypoint_path
             .goal_position
             .distance_squared(target.position)
-            > 0.01
+            > NPC_NAV_PATH_GOAL_SLACK_SQ
         {
-            commands.entity(entity).remove::<NpcWaypointPath>();
+            commands
+                .entity(entity)
+                .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>();
             continue;
         }
         let Some(desired_end) = waypoint_path.waypoints.pop_front() else {
-            commands.entity(entity).remove::<NpcWaypointPath>();
+            commands
+                .entity(entity)
+                .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>();
             continue;
         };
         let Some((next, end, reached_desired)) = truncate_segment_for_dynamic_occupancy(
@@ -1406,6 +1700,7 @@ pub fn follow_npc_waypoint_paths(
             desired_end,
             &occupancy,
             &ancient_artifacts,
+            &map_grid,
         ) else {
             waypoint_path.waypoints.push_front(desired_end);
             continue;
@@ -1413,8 +1708,11 @@ pub fn follow_npc_waypoint_paths(
         if !reached_desired {
             waypoint_path.waypoints.push_front(desired_end);
         }
-        let Some(_) = world_pos_to_cell(end) else {
-            commands.entity(entity).remove::<NpcWaypointPath>();
+        let Some(_) = world_pos_to_cell(end, &map_grid) else {
+            commands
+                .entity(entity)
+                .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>();
             continue;
         };
         if next != cell.0 && !occupancy.move_occupant(cell.0, next) {
@@ -1430,7 +1728,10 @@ pub fn follow_npc_waypoint_paths(
         let distance = start.distance(end).max(1.0);
         let min_step = match target.goal {
             NpcMotionGoal::SleepHome => NPC_HOME_STEP_MIN_SECS,
-            NpcMotionGoal::FreeTime | NpcMotionGoal::AcquireFood | NpcMotionGoal::Farm => {
+            NpcMotionGoal::FreeTime
+            | NpcMotionGoal::AcquireFood
+            | NpcMotionGoal::Farm
+            | NpcMotionGoal::Construction => {
                 NPC_HOME_STEP_MIN_SECS
             }
             NpcMotionGoal::Raid | NpcMotionGoal::Tactical => NPC_RAID_STEP_MIN_SECS,
@@ -1446,7 +1747,10 @@ pub fn follow_npc_waypoint_paths(
             goal: target.goal,
         });
         if waypoint_path.waypoints.is_empty() {
-            commands.entity(entity).remove::<NpcWaypointPath>();
+            commands
+                .entity(entity)
+                .remove::<NpcWaypointPath>()
+                .remove::<NpcNavPathPolicy>();
         }
     }
 }
@@ -1469,6 +1773,7 @@ fn clear_navigation_goal(
         commands
             .entity(entity)
             .remove::<NpcWaypointPath>()
+            .remove::<NpcNavPathPolicy>()
             .remove::<NpcNavTarget>()
             .remove::<Pathfind>()
             .remove::<NextPos>();
@@ -1598,6 +1903,7 @@ pub(crate) fn nearest_archer_enemy_cell(
     >,
     faction_diplomacy: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: &Query<(&PlayerId, &FactionPower), With<Player>>,
+    map_grid: &MapGridDimensions,
 ) -> Option<(IVec2, f32)> {
     let mut best: Option<(IVec2, f32)> = None;
 
@@ -1634,7 +1940,7 @@ pub(crate) fn nearest_archer_enemy_cell(
     for (_, sheep_cell, tf) in animals_q {
         if let Some(target_cell) = sheep_cell
             .map(|cell| cell.0)
-            .or_else(|| world_pos_to_cell(tf.translation.truncate()))
+            .or_else(|| world_pos_to_cell(tf.translation.truncate(), map_grid))
         {
             let dist = (target_cell - from).as_vec2().length();
             if best.is_none_or(|(_, best_dist)| dist < best_dist) {
@@ -1734,6 +2040,7 @@ pub(crate) fn threatening_enemy_near_archer(
     >,
     faction_diplomacy: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: &Query<(&PlayerId, &FactionPower), With<Player>>,
+    map_grid: &MapGridDimensions,
 ) -> Option<(IVec2, f32)> {
     let mut best = None;
     for (_, ally_owner, ally_cell, ally_kind, sleep) in allied_npcs {
@@ -1751,6 +2058,7 @@ pub(crate) fn threatening_enemy_near_archer(
             animals_q,
             faction_diplomacy,
             faction_power,
+            map_grid,
         ) {
             let dist = (enemy_cell - from).as_vec2().length();
             if best.is_none_or(|(_, best_dist)| dist < best_dist) {
@@ -1859,6 +2167,7 @@ pub fn advance_npc_world_item_drop(
                         .remove::<ManualMoveOrder>()
                         .remove::<NpcNavTarget>()
                         .remove::<NpcWaypointPath>()
+                        .remove::<NpcNavPathPolicy>()
                         .remove::<Pathfind>()
                         .remove::<NextPos>();
                 }

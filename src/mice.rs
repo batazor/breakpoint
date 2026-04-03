@@ -6,7 +6,7 @@ use crate::{
     animals::{Animal, AnimalKind},
     asset_loading::{AppState, in_playing_state},
     buildings::{Building, BuildingFootprint, BuildingKind},
-    map::{CELL_SIZE, MapRootEntity},
+    map::{CELL_SIZE, MapGridDimensions, MapRootEntity},
     time_of_day::GameClock,
 };
 
@@ -176,6 +176,7 @@ fn maintain_mouse_colony(
     clock: Res<GameClock>,
     assets: Res<MouseAssets>,
     map_root: Res<MapRootEntity>,
+    grid: Res<MapGridDimensions>,
     mut colony: ResMut<MouseColonyState>,
     buildings: Query<(&Building, &BuildingFootprint), With<Building>>,
     mice: Query<(Entity, &MouseBrain, Option<&MouseDeathDay>), With<Mouse>>,
@@ -206,7 +207,7 @@ fn maintain_mouse_colony(
         return;
     }
 
-    let Some(anchor) = choose_mouse_anchor(&buildings) else {
+    let Some(anchor) = choose_mouse_anchor(&buildings, &grid) else {
         return;
     };
     let to_spawn = colony.desired_count.saturating_sub(live_count);
@@ -218,6 +219,7 @@ fn maintain_mouse_colony(
 fn update_mice(
     time: Res<Time>,
     clock: Res<GameClock>,
+    grid: Res<MapGridDimensions>,
     buildings: Query<(&Building, &BuildingFootprint), With<Building>>,
     mut mice: Query<(&Transform, &mut MouseBrain, &Hp, Option<&MouseDeathDay>), With<Mouse>>,
 ) {
@@ -238,7 +240,7 @@ fn update_mice(
             brain.idle_timer = Timer::from_seconds(random_idle_secs(), TimerMode::Once);
         }
 
-        if let Some(anchor) = choose_mouse_anchor(&buildings) {
+        if let Some(anchor) = choose_mouse_anchor(&buildings, &grid) {
             let current_anchor = brain.colony_anchor;
             brain.colony_anchor += (anchor - current_anchor)
                 * (time.delta_secs() * 0.4 * clock.work_multiplier()).clamp(0.0, 1.0);
@@ -418,6 +420,7 @@ fn spawn_mouse(commands: &mut Commands, map_root: Entity, assets: &MouseAssets, 
 
 fn choose_mouse_anchor(
     buildings: &Query<(&Building, &BuildingFootprint), With<Building>>,
+    grid: &MapGridDimensions,
 ) -> Option<Vec2> {
     let mut anchors = buildings
         .iter()
@@ -430,7 +433,7 @@ fn choose_mouse_anchor(
                     | BuildingKind::Tower
                     | BuildingKind::OrcTower
             )
-            .then_some(footprint.center_world())
+            .then_some(footprint.center_world(grid))
         })
         .collect::<Vec<_>>();
     if anchors.is_empty() {

@@ -29,12 +29,14 @@ uv sync --group dev
 uv run uvicorn faction_ai.main:app --reload --port 8091
 ```
 
-Если нужна генерация описаний через Qwen GGUF, ставь сервис с extra:
+По умолчанию `/describe` работает без LLM (программный бэкенд), без `huggingface_hub`.
+
+Чтобы включить Qwen GGUF, поставь extra и переменную окружения:
 
 ```bash
 cd services/faction_ai
 uv sync --extra llm --group dev
-uv run uvicorn faction_ai.main:app --reload --port 8091
+FACTION_AI_DESCRIPTION_BACKEND=llm uv run uvicorn faction_ai.main:app --reload --port 8091
 ```
 
 Или из корня репозитория:
@@ -50,9 +52,10 @@ make planner
 - `POST /schedule_plan`
 - `POST /describe`
 
-`/describe` лениво загружает `Qwen/Qwen2.5-0.5B-Instruct-GGUF` через `llama-cpp-python`, поэтому старт API остаётся быстрым, а модель поднимается только на первом запросе генерации. Для этого endpoint нужен `uv sync --extra llm --group dev`. Если GGUF-стек не установлен, ручка вернёт `503`, а planner-эндпоинты продолжат работать.
+`/describe` в режиме `FACTION_AI_DESCRIPTION_BACKEND=llm` лениво загружает `Qwen/Qwen2.5-0.5B-Instruct-GGUF` через `llama-cpp-python` (нужен `uv sync --extra llm`). Без `llm` и без `FACTION_AI_DESCRIPTION_BACKEND=llm` используется программная генерация (Tracery/шаблоны), planner-эндпоинты не зависят от этого.
 
 Поддерживаются env-переменные:
+- `FACTION_AI_DESCRIPTION_BACKEND` — `programmatic` (по умолчанию) или `llm`;
 - `FACTION_AI_DESCRIPTION_MODEL_REPO` для переопределения Hugging Face repo;
 - `FACTION_AI_DESCRIPTION_MODEL_FILE` для выбора конкретного GGUF-файла;
 - `FACTION_AI_DESCRIPTION_MODEL_PATH` для использования уже скачанного локального GGUF;

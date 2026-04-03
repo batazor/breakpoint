@@ -1,6 +1,7 @@
 //! Экранный HUD: запасы выбранного игрока.
 
 pub mod actor_panel;
+pub mod combat_dev_spawn;
 pub mod context_menu;
 pub mod faction_panel;
 pub mod helpers;
@@ -37,10 +38,15 @@ use crate::{
 use bevy::{
     input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
+    ui::Checked,
 };
+use bevy_ui_widgets::SetChecked;
 use bevy_yarnspinner::prelude::DialogueRunner;
 
 pub(crate) const HUD_FOOD_ICON_SIZE: f32 = 34.0;
+/// Иконка золота: спрайт в ассете мельче еды/дерева — в UI даём ~3× к «натуральному» размеру,
+/// но в той же строке и кнопке, что и остальные ресурсы (`HUD_RESOURCES_ROW_HEIGHT`).
+pub(crate) const HUD_GOLD_ICON_SIZE: f32 = HUD_FOOD_ICON_SIZE;
 const HUD_GOLD_HIGHLIGHT_FRAMES: usize = 6;
 const HUD_GOLD_HIGHLIGHT_FPS: f32 = 4.0;
 /// Вертикальный и «базовый» отступ пергаментных панелей.
@@ -51,8 +57,20 @@ pub(crate) const HUD_PARCHMENT_INSET_LEFT: f32 = 48.0;
 pub(crate) const HUD_PARCHMENT_INSET_RIGHT: f32 = 22.0;
 /// Горизонтальный паддинг строк списков (Members, Diplomacy, кнопки вкладок и т.п.).
 pub(crate) const HUD_PARCHMENT_ROW_INSET_X: f32 = 12.0;
-/// Левый отступ текста на декоративной ленте (чуть больше, чем у тела панели).
-pub(crate) const HUD_RIBBON_TEXT_INSET_LEFT: f32 = 114.0;
+/// Левый отступ текста на декоративной ленте.
+pub(crate) const HUD_RIBBON_TEXT_INSET_LEFT: f32 = 80.0;
+/// Верхний отступ текста на ленте.
+pub(crate) const HUD_RIBBON_TEXT_INSET_TOP: f32 = 10.0;
+
+#[inline]
+pub(crate) fn hud_ribbon_label_padding() -> UiRect {
+    UiRect::new(
+        Val::Px(HUD_RIBBON_TEXT_INSET_LEFT),
+        Val::Px(12.0),
+        Val::Px(HUD_RIBBON_TEXT_INSET_TOP),
+        Val::Px(6.0),
+    )
+}
 /// Горизонтальная позиция иконки в строке ресурсов (кнопка еды/дерева/…).
 pub(crate) const HUD_RESOURCE_ROW_ICON_LEFT: f32 = 12.0;
 
@@ -103,6 +121,24 @@ pub(crate) const HUD_TEXT_STONE_BUTTON: Color = Color::srgb(0.93, 0.88, 0.78);
 /// Текст на тёмных строках списков (Members / Diplomacy).
 pub(crate) const HUD_TEXT_ON_DARK_ROW: Color = HUD_TEXT_STONE_BUTTON;
 
+/// Тень для светлого текста (камень/крем) поверх карты и полупрозрачных панелей.
+#[inline]
+pub(crate) fn hud_text_shadow_light_fg() -> TextShadow {
+    TextShadow {
+        offset: Vec2::new(1.25, 1.25),
+        color: Color::srgba(0.0, 0.0, 0.0, 0.55),
+    }
+}
+
+/// Лёгкая тень для тёмного пергаментного текста на светлом фоне.
+#[inline]
+pub(crate) fn hud_text_shadow_dark_fg() -> TextShadow {
+    TextShadow {
+        offset: Vec2::new(1.0, 1.0),
+        color: Color::srgba(0.1, 0.08, 0.05, 0.35),
+    }
+}
+
 #[derive(Resource, Clone, Copy, Default)]
 pub struct DeveloperMode(pub bool);
 
@@ -120,7 +156,7 @@ pub struct UiKitDemoNpcKind(pub crate::npcs::NpcKind);
 
 impl Default for UiKitDemoNpcKind {
     fn default() -> Self {
-        Self(crate::npcs::NpcKind::Pawn)
+        Self(crate::npcs::NpcKind::Settler)
     }
 }
 
@@ -129,6 +165,22 @@ pub struct UiKitNpcKindButton(pub crate::npcs::NpcKind);
 
 #[derive(Component)]
 pub struct UiKitNpcKindButtonLabel(pub crate::npcs::NpcKind);
+
+/// Подписи кнопок выбора типа NPC (HUD и экран UI-kit).
+pub fn ui_kit_npc_kind_button_label(kind: crate::npcs::NpcKind) -> &'static str {
+    use crate::npcs::NpcKind;
+    match kind {
+        NpcKind::Settler => "Settler",
+        NpcKind::Archer => "Archer",
+        NpcKind::Lancer => "Lancer",
+        NpcKind::Monk => "Monk",
+        NpcKind::Goblin => "Goblin",
+        NpcKind::Warrior => "Warrior",
+        NpcKind::Barrel => "Barrel",
+        NpcKind::Tnt => "TNT",
+        NpcKind::Torch => "Torch",
+    }
+}
 
 #[derive(Component)]
 pub struct HudResourcesRoot;
@@ -142,7 +194,11 @@ pub struct HudScrollArea;
 #[derive(Resource, Default)]
 pub struct HudPointerBlock(pub bool);
 
-/// Верхняя панель Lunex: фракция и мини-настройки.
+/// Панель квеста открыта — блокируем клики/ховер по миру (см. `update_hud_pointer_block`).
+#[derive(Resource, Default)]
+pub struct QuestHudBlocksWorld(pub bool);
+
+/// Верхняя панель: фракция и мини-настройки.
 #[derive(Resource, Default, Clone, Copy)]
 pub struct GameTopbarState {
     pub faction_open: bool,
@@ -153,17 +209,13 @@ pub struct GameTopbarState {
 #[derive(Resource, Default)]
 pub struct GamePaused(pub bool);
 
-/// Hover для Lunex-кнопок Tiny Swords (подмена спрайта в `sync_lunex_toolbar_button_sprites`).
-#[derive(Component, Default)]
-pub struct LunexTsButtonHover(pub bool);
+/// Маркер кнопок топбара с 9-slice Tiny Swords (см. `sync_toolbar_button_sprites`).
+#[derive(Component)]
+pub struct TsToolbarButton;
 
 /// Подсветка выбранной скорости игры на кнопке топбара.
 #[derive(Component)]
-pub struct LunexTsSpeedPreset(pub GameSpeedPreset);
-
-/// Кнопка заблокирована (сохранение, загрузка) — без hover-звука и без подсветки.
-#[derive(Component)]
-pub struct LunexUiDisabled(pub bool);
+pub struct TsSpeedPreset(pub GameSpeedPreset);
 
 /// Кнопка с переключением спрайта Tiny Swords (тёмный idle, светлый hover).
 #[derive(Component)]
@@ -214,7 +266,7 @@ pub struct DevModeToggleButton;
 #[derive(Component)]
 pub struct DevModeToggleText;
 
-/// Подпись «Dev Mode» на верхней панели Lunex ([`Text2d`]).
+/// Подпись «Dev Mode» на верхней панели ([`Text`]).
 #[derive(Component)]
 pub struct TopbarDevModeText;
 
@@ -284,8 +336,8 @@ pub enum HudResourceKind {
     Gold,
 }
 
-/// Запрос открыть модалку правки склада (топбар Lunex кликает по цифрам).
-#[derive(Message, Clone, Copy)]
+/// Запрос открыть модалку правки склада (клик по цифрам в топбаре).
+#[derive(Event, Clone, Copy)]
 pub struct DevOpenResourceEdit(pub HudResourceKind);
 
 impl HudResourceKind {
@@ -575,6 +627,7 @@ pub struct FactionScheduleHourLabel(pub usize);
 pub fn update_hud_pointer_block(
     mut block: ResMut<HudPointerBlock>,
     paused: Res<GamePaused>,
+    quest_world_block: Res<QuestHudBlocksWorld>,
     all_interactions: Query<&Interaction, With<UiPointerBlocker>>,
     mut modal_vis_q: ParamSet<(
         Query<&Visibility, With<ResourceEditModalRoot>>,
@@ -601,6 +654,7 @@ pub fn update_hud_pointer_block(
         || resource_modal_open
         || trade_modal_open
         || dialogue_blocks_world
+        || quest_world_block.0
         || all_interactions
             .iter()
             .any(|interaction| matches!(*interaction, Interaction::Hovered | Interaction::Pressed));
@@ -791,25 +845,20 @@ pub fn update_hud_resources(
 
 pub fn handle_dev_mode_toggle(
     mut dev_mode: ResMut<DeveloperMode>,
-    q: Query<&Interaction, (Changed<Interaction>, With<DevModeToggleButton>)>,
+    q: Query<Has<Checked>, (Changed<Checked>, With<DevModeToggleButton>)>,
 ) {
-    let mut pressed = false;
-    for interaction in &q {
-        if *interaction == Interaction::Pressed {
-            pressed = true;
-            break;
-        }
-    }
-    if pressed {
-        dev_mode.0 = !dev_mode.0;
+    for checked in &q {
+        dev_mode.0 = checked;
     }
 }
 
 pub fn update_dev_mode_label(
     dev_mode: Res<DeveloperMode>,
+    mut commands: Commands,
+    checkbox_q: Query<(Entity, Has<Checked>), With<DevModeToggleButton>>,
     mut set: ParamSet<(
         Query<&mut Text, With<DevModeToggleText>>,
-        Query<&mut Text2d, With<TopbarDevModeText>>,
+        Query<&mut Text, With<TopbarDevModeText>>,
     )>,
     mut last_on: Local<Option<bool>>,
 ) {
@@ -817,6 +866,16 @@ pub fn update_dev_mode_label(
         return;
     }
     *last_on = Some(dev_mode.0);
+
+    if let Ok((entity, has_checked)) = checkbox_q.single() {
+        if has_checked != dev_mode.0 {
+            commands.trigger(SetChecked {
+                entity,
+                checked: dev_mode.0,
+            });
+        }
+    }
+
     let label = if dev_mode.0 {
         "Dev Mode: On"
     } else {
@@ -826,7 +885,7 @@ pub fn update_dev_mode_label(
         **text = label.to_string();
     }
     for mut t2 in &mut set.p1() {
-        *t2 = Text2d::new(label);
+        **t2 = label.to_string();
     }
 }
 

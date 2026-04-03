@@ -3,11 +3,12 @@
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui::widget::NodeImageMode;
+use bevy_ui_widgets::{MenuPopup, MenuItem, MenuLayout};
 
 use crate::ui_assets::UiAssets;
 
 use super::*;
-use super::helpers::spawn_labeled_ribbon_row;
+use super::helpers::{spawn_labeled_ribbon_row, RibbonLabelStyle};
 
 /// Создает контекстное меню для NPC действий.
 pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
@@ -19,12 +20,12 @@ pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
             Visibility::Hidden,
             Interaction::default(),
             FocusPolicy::Block,
+            MenuPopup {
+                layout: MenuLayout::Column,
+            },
             ImageNode::new(ui_assets.ui_banner_connection_left.clone())
                 .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
             Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
                 width: Val::Px(220.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -44,8 +45,11 @@ pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                 "NpcContextMenuRibbon",
                 HUD_RIBBON_HEIGHT,
                 4.0,
-                UiRect::ZERO,
+                hud_ribbon_label_padding(),
                 16.0,
+                false,
+                RibbonLabelStyle::default(),
+                None,
             );
             menu.spawn((
                 NpcContextMenuTitle,
@@ -55,9 +59,11 @@ pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                     font_size: 18.0,
                     ..default()
                 },
+                hud_text_shadow_dark_fg(),
                 TextColor(HUD_TEXT_PARCHMENT_BODY),
             ));
             menu.spawn((
+                MenuItem,
                 NpcContextMenuCampfireButton,
                 UiPointerBlocker,
                 Button,
@@ -86,10 +92,12 @@ pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                         font_size: 16.0,
                         ..default()
                     },
+                    hud_text_shadow_light_fg(),
                     TextColor(HUD_TEXT_STONE_BUTTON),
                 ));
             });
             menu.spawn((
+                MenuItem,
                 NpcContextMenuHarvestButton,
                 UiPointerBlocker,
                 Button,
@@ -118,6 +126,7 @@ pub fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
                         font_size: 16.0,
                         ..default()
                     },
+                    hud_text_shadow_light_fg(),
                     TextColor(HUD_TEXT_STONE_BUTTON),
                 ));
             });

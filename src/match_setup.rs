@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use game_types::{GameBalance, StartingResources};
+use std::collections::HashMap;
 
 use crate::{
     buildings::{
@@ -11,7 +12,7 @@ use crate::{
         Faction, FactionDiplomacy, FactionKind, FactionPower, Player, PlayerId,
         generated_faction_diplomacy,
     },
-    map::{MapRootEntity, TileKind, TileMap},
+    map::{MapGridDimensions, MapRootEntity, TileKind, TileMap},
     npcs::{NpcAssets, NpcKind, spawn_npc},
     resources::{Stockpile, queue_despawn_if_exists},
     rocks::Rock,
@@ -81,7 +82,7 @@ pub(crate) fn resolved_faction_name_from_menu(
 /// Iron Banner — harder start: one pioneer, no prefab base, extra supplies in the stockpile.
 const IRON_BANNER_BUILDINGS: &[StartingBuilding] = &[];
 const IRON_BANNER_UNITS: &[StartingUnit] = &[StartingUnit {
-    kind: NpcKind::Pawn,
+    kind: NpcKind::Settler,
     count: 1,
     cell_offset: IVec2::new(2, 5),
 }];
@@ -91,7 +92,7 @@ const HUMAN_TWO_BUILDINGS: &[StartingBuilding] = &[StartingBuilding {
     origin_offset: IVec2::new(0, 0),
 }];
 const HUMAN_TWO_UNITS: &[StartingUnit] = &[StartingUnit {
-    kind: NpcKind::Pawn,
+    kind: NpcKind::Settler,
     count: 2,
     cell_offset: IVec2::new(2, 5),
 }];
@@ -200,6 +201,19 @@ fn profile_summary(profile: &GameStartProfile, display_name: String) -> FactionS
     }
 }
 
+/// Dev Fight: every player is at war with every other player (diplomacy score ≤ −40 ⇒ Enemy).
+fn free_for_all_diplomacy(self_id: PlayerId) -> HashMap<PlayerId, i16> {
+    let mut scores = HashMap::new();
+    for other in 0..INITIAL_PLAYER_COUNT {
+        let other_id = PlayerId(other);
+        if other_id == self_id {
+            continue;
+        }
+        scores.insert(other_id, -100);
+    }
+    scores
+}
+
 pub fn setup_players(
     mut commands: Commands,
     balance: Res<GameBalance>,
@@ -207,7 +221,12 @@ pub fn setup_players(
     scenario: Res<ActiveDevScenario>,
 ) {
     let profiles_all = game_start_profiles(&balance);
-    let profiles: &[GameStartProfile] = if scenario.0 == Some(DevScenarioKind::Textures) {
+    let profiles: &[GameStartProfile] = if matches!(
+        scenario.0,
+        Some(DevScenarioKind::Textures)
+            | Some(DevScenarioKind::Combat)
+            | Some(DevScenarioKind::Quests)
+    ) {
         &profiles_all[..1]
     } else {
         &profiles_all[..]
@@ -232,7 +251,11 @@ pub fn setup_players(
             },
             FactionPower::default(),
             FactionDiplomacy {
-                scores: generated_faction_diplomacy(profile.player_id, &balance),
+                scores: if matches!(scenario.0, Some(DevScenarioKind::Fight)) {
+                    free_for_all_diplomacy(profile.player_id)
+                } else {
+                    generated_faction_diplomacy(profile.player_id, &balance)
+                },
             },
             profile.stockpile,
         ));
@@ -331,7 +354,7 @@ fn nearest_building_origin(
     None
 }
 
-fn nearest_free_unit_cell(
+pub fn nearest_free_unit_cell(
     desired_cell: IVec2,
     tilemap: &TileMap,
     occupancy: &mut MoverOccupancy,
@@ -400,6 +423,7 @@ pub fn setup_faction_starts(
     npc_assets: Res<NpcAssets>,
     map_root: Res<MapRootEntity>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     mut occupancy: ResMut<MoverOccupancy>,
     scenario: Res<ActiveDevScenario>,
     players: Query<(&PlayerId, &Faction), With<Player>>,
@@ -408,7 +432,12 @@ pub fn setup_faction_starts(
     bushes: Query<(Entity, &Bush)>,
     rocks: Query<(Entity, &Rock)>,
 ) {
-    let textures_no_units = scenario.0 == Some(DevScenarioKind::Textures);
+    let textures_no_units = matches!(
+        scenario.0,
+        Some(DevScenarioKind::Textures)
+            | Some(DevScenarioKind::Combat)
+            | Some(DevScenarioKind::Quests)
+    );
     let mut blocked = std::collections::HashSet::new();
 
     for (slot, profile) in game_start_profiles(&balance).into_iter().enumerate() {
@@ -471,6 +500,7 @@ pub fn setup_faction_starts(
                         cell,
                         spawn_index,
                         *owner,
+                        &grid,
                     );
                     spawn_index += 1;
                 }

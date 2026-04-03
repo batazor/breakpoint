@@ -2,7 +2,8 @@
 
 use bevy::{asset::LoadedUntypedAsset, prelude::*};
 use bevy_asset_loader::prelude::*;
-use bevy_ecs_tilemap::prelude::{TilemapSpacing, TilemapTileSize};
+
+use crate::pipelines_ready::{PipelinesReady, PipelinesReadyPlugin};
 use bevy_kira_audio::AudioSource as KiraAudioSource;
 use bevy_vello::prelude::{VelloLottie2d, VelloView};
 
@@ -14,18 +15,15 @@ use crate::combat::CombatAssets;
 use crate::farming::CropAssets;
 use crate::game_audio::{GameplayAudioAssets, MusicAudioAssets};
 use crate::gold::GoldAssets;
+use crate::hud::hud_text_shadow_light_fg;
 use crate::inventory::WorldItemAssets;
-use crate::map::CELL_SIZE;
 use crate::map_tilemap_render::{TerrainTextureFilterApplied, TerrainTilemapAssets};
 use crate::ui_assets::{
-    UiAssets, ts_slicer_3slides_192x64, ts_slicer_3slides_256x64, ts_slicer_banner_connection_down,
-    ts_slicer_banner_connection_left,
+    UiAssets, UI_FONT_GAME_TITLE_PATH, ts_slicer_3slides_192x64, ts_slicer_3slides_256x64,
+    ts_slicer_banner_connection_down, ts_slicer_banner_connection_left,
 };
 use crate::ui_audio::UiAudioAssets;
 
-const KENNEY_TILE_SIZE_PX: f32 = 16.0;
-const KENNEY_TILE_SPACING_PX: f32 = 1.0;
-const KENNEY_WORLD_SCALE: f32 = CELL_SIZE.x / KENNEY_TILE_SIZE_PX;
 const LOADING_PANEL_BORDER: Color = Color::srgb(0.56, 0.47, 0.24);
 const LOADING_TRACK: Color = Color::srgb(0.19, 0.18, 0.15);
 const LOADING_FILL_START: Color = Color::srgb(0.92, 0.72, 0.26);
@@ -38,6 +36,8 @@ const LOADING_TEXT_MUTED: Color = Color::srgb(0.72, 0.68, 0.58);
 pub enum AppState {
     #[default]
     AssetLoading,
+    /// Ассеты загружены, ждём компиляцию GPU-пайплайнов (и несколько кадров стабилизации).
+    AssetWarmup,
     MainMenu,
     Settings,
     /// Выбор фракции и параметров мира после «New Game».
@@ -57,6 +57,29 @@ pub fn in_playing_state(state: Res<State<AppState>>) -> bool {
 /// HUD без мира: экран теста UI-kit (переключение Dev mode и подписи).
 pub fn in_playing_or_ui_kit_test(state: Res<State<AppState>>) -> bool {
     matches!(*state.get(), AppState::Playing | AppState::UiKitTest)
+}
+
+fn in_asset_loading_or_warmup(state: Res<State<AppState>>) -> bool {
+    matches!(
+        *state.get(),
+        AppState::AssetLoading | AppState::AssetWarmup
+    )
+}
+
+/// Сколько кадров подряд `PipelinesReady` должен быть true перед переходом в меню.
+#[derive(Resource)]
+struct AssetWarmupProgress {
+    confirmation_frames_target: usize,
+    confirmation_frames_count: usize,
+}
+
+impl Default for AssetWarmupProgress {
+    fn default() -> Self {
+        Self {
+            confirmation_frames_target: 5,
+            confirmation_frames_count: 0,
+        }
+    }
 }
 
 const UI_ASSET_PATHS: &[&str] = &[
@@ -236,6 +259,9 @@ pub struct UiAssetCollection {
     pub font_display: Handle<Font>,
     #[asset(path = "fonts/FiraMono-Medium.ttf")]
     pub font_mono: Handle<Font>,
+    // Путь = `UI_FONT_GAME_TITLE_PATH` (дублируем литерал: derive принимает только str literal).
+    #[asset(path = "fonts/BrontidevpDemoStyle2-ZV8E3.otf")]
+    pub font_game_title: Handle<Font>,
     #[asset(path = "ui/tiny_swords/Banner_Connection_Left.png")]
     pub ui_banner_connection_left: Handle<Image>,
     #[asset(path = "ui/tiny_swords/Banner_Connection_Down.png")]
@@ -538,11 +564,19 @@ pub fn merge_loaded_asset_resources(
         return;
     };
 
+    debug_assert!(
+        !UI_FONT_GAME_TITLE_PATH.is_empty(),
+        "UI_FONT_GAME_TITLE_PATH must match UiAssetCollection font_game_title #[asset(path = …)]"
+    );
+    // Удерживаем константу «используемой» и в release (derive выше не может ссылаться на неё).
+    let _ = UI_FONT_GAME_TITLE_PATH.len();
+
     // --- UiAssets ---
     commands.insert_resource(UiAssets {
         font: ui.font.clone(),
         font_display: ui.font_display.clone(),
         font_mono: ui.font_mono.clone(),
+        font_game_title: ui.font_game_title.clone(),
         ui_banner_connection_left: ui.ui_banner_connection_left.clone(),
         ui_banner_connection_down: ui.ui_banner_connection_down.clone(),
         ui_button_blue: ui.ui_button_blue.clone(),
@@ -764,19 +798,8 @@ pub fn merge_loaded_asset_resources(
     commands.init_resource::<crate::farming::WildCropSproutState>();
 
     // --- Terrain ---
-    let tile_size = TilemapTileSize {
-        x: KENNEY_TILE_SIZE_PX,
-        y: KENNEY_TILE_SIZE_PX,
-    };
-    let spacing = TilemapSpacing {
-        x: KENNEY_TILE_SPACING_PX,
-        y: KENNEY_TILE_SPACING_PX,
-    };
     commands.insert_resource(TerrainTilemapAssets {
         texture: terrain.texture.clone(),
-        tile_size,
-        spacing,
-        world_scale: KENNEY_WORLD_SCALE,
         tinywar_water_texture: terrain.tinywar_water.clone(),
         tinywar_foam_texture: terrain.tinywar_foam.clone(),
         tinywar_foam_layout: atlas_layouts.add(TextureAtlasLayout::from_grid(
@@ -886,6 +909,7 @@ fn setup_loading_screen(mut commands: Commands, asset_server: Res<AssetServer>) 
                     font_size: 20.0,
                     ..default()
                 },
+                hud_text_shadow_light_fg(),
                 TextColor(LOADING_TEXT_MAIN),
                 Node {
                     margin: UiRect::top(Val::Px(220.0)),
@@ -900,6 +924,7 @@ fn setup_loading_screen(mut commands: Commands, asset_server: Res<AssetServer>) 
                     font_size: 16.0,
                     ..default()
                 },
+                hud_text_shadow_light_fg(),
                 TextColor(LOADING_TEXT_MUTED),
             ));
             root.spawn((
@@ -930,6 +955,8 @@ fn setup_loading_screen(mut commands: Commands, asset_server: Res<AssetServer>) 
 
 fn update_loading_screen(
     _time: Res<Time>,
+    app_state: Res<State<AppState>>,
+    pipelines_ready: Res<PipelinesReady>,
     asset_server: Res<AssetServer>,
     tracker: Res<LoadingProgressTracker>,
     mut fill_q: Query<&mut Node, With<LoadingProgressFill>>,
@@ -966,10 +993,22 @@ fn update_loading_screen(
         }
     }
 
-    let progress = if total == 0 {
+    let base_progress = if total == 0 {
         0.0
     } else {
         loaded as f32 / total as f32
+    };
+    let (progress, stage_label) = if matches!(*app_state.get(), AppState::AssetWarmup) {
+        (
+            1.0,
+            if !pipelines_ready.0 {
+                "Компиляция шейдеров…".to_string()
+            } else {
+                "Финализация…".to_string()
+            },
+        )
+    } else {
+        (base_progress, current_stage)
     };
     let percent = (progress * 100.0).round() as i32;
 
@@ -977,7 +1016,7 @@ fn update_loading_screen(
         node.width = Val::Percent(progress.clamp(0.0, 1.0) * 100.0);
     }
     if let Ok(mut text) = stage_q.single_mut() {
-        **text = current_stage;
+        **text = stage_label;
     }
     if let Ok(mut text) = percent_q.single_mut() {
         **text = format!("{percent}%");
@@ -1002,24 +1041,47 @@ fn cleanup_loading_screen(
     commands.remove_resource::<LoadingProgressTracker>();
 }
 
+fn reset_asset_warmup_progress(mut progress: ResMut<AssetWarmupProgress>) {
+    progress.confirmation_frames_count = 0;
+}
+
+fn advance_to_main_menu_after_warmup(
+    mut next: ResMut<NextState<AppState>>,
+    pipelines_ready: Res<PipelinesReady>,
+    mut progress: ResMut<AssetWarmupProgress>,
+) {
+    if !pipelines_ready.0 {
+        progress.confirmation_frames_count = 0;
+        return;
+    }
+    progress.confirmation_frames_count += 1;
+    if progress.confirmation_frames_count >= progress.confirmation_frames_target {
+        next.set(AppState::MainMenu);
+    }
+}
+
 /// Подключение загрузки и перехода в состояние игры.
 pub struct AssetLoadingPlugin;
 
 impl Plugin for AssetLoadingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_state::<AppState>()
+        app.add_plugins(PipelinesReadyPlugin)
+            .init_resource::<AssetWarmupProgress>()
+            .init_state::<AppState>()
             .add_systems(OnEnter(AppState::AssetLoading), setup_loading_screen)
+            .add_systems(OnEnter(AppState::AssetWarmup), reset_asset_warmup_progress)
             .add_systems(
                 Update,
-                update_loading_screen.run_if(in_state(AppState::AssetLoading)),
+                (
+                    update_loading_screen.run_if(in_asset_loading_or_warmup),
+                    advance_to_main_menu_after_warmup.run_if(in_state(AppState::AssetWarmup)),
+                ),
             )
-            .add_systems(
-                OnExit(AppState::AssetLoading),
-                (merge_loaded_asset_resources, cleanup_loading_screen).chain(),
-            )
+            .add_systems(OnExit(AppState::AssetLoading), merge_loaded_asset_resources)
+            .add_systems(OnExit(AppState::AssetWarmup), cleanup_loading_screen)
             .add_loading_state(
                 LoadingState::new(AppState::AssetLoading)
-                    .continue_to_state(AppState::MainMenu)
+                    .continue_to_state(AppState::AssetWarmup)
                     .load_collection::<UiAssetCollection>()
                     .load_collection::<UiAudioCollection>()
                     .load_collection::<GameplayAudioCollection>()

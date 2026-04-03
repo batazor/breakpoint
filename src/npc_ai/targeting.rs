@@ -1,6 +1,7 @@
 use super::*;
 
 use avian2d::prelude::SpatialQuery;
+use crate::map::MapGridDimensions;
 use crate::vision::can_see_target;
 
 fn target_hp_ratio(hp: &Hp) -> f32 {
@@ -20,6 +21,7 @@ fn weakened_target_bonus(hp: &Hp, projected_damage: u32) -> f32 {
 pub(super) fn select_combat_raid_targets(
     mut commands: Commands,
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     mut npcs: ParamSet<(
@@ -141,7 +143,7 @@ pub(super) fn select_combat_raid_targets(
 
         commands.entity(entity).insert(NpcCombatNavPlan {
             goal: NpcMotionGoal::Raid,
-            position: cell_center_local(target_cell),
+            position: cell_center_local(target_cell, &map_grid),
         });
     }
 }
@@ -149,6 +151,7 @@ pub(super) fn select_combat_raid_targets(
 pub(super) fn select_archer_tactical_targets(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
@@ -163,6 +166,7 @@ pub(super) fn select_archer_tactical_targets(
             Option<&StationedAt>,
             Option<&NpcUtilityIntent>,
             &NpcKind,
+            Option<&super::ArcherTacticalHysteresis>,
         ),
         With<Npc>,
     >,
@@ -189,10 +193,12 @@ pub(super) fn select_archer_tactical_targets(
         (With<Animal>, Without<Npc>),
     >,
 ) {
-    for (entity, owner, cell, hp, sleep, inventory, stationed_at, utility_intent, kind) in &archers
+    for (entity, owner, cell, hp, sleep, inventory, stationed_at, utility_intent, kind, hysteresis) in
+        &archers
     {
         if !matches!(kind, NpcKind::Archer) || sleep.sleeping {
             clear_combat_nav_plan(&mut commands, entity);
+            commands.entity(entity).remove::<super::ArcherTacticalHysteresis>();
             continue;
         }
         if utility_intent.is_none_or(|intent| {
@@ -204,6 +210,7 @@ pub(super) fn select_archer_tactical_targets(
             )
         }) {
             clear_combat_nav_plan(&mut commands, entity);
+            commands.entity(entity).remove::<super::ArcherTacticalHysteresis>();
             continue;
         }
 
@@ -217,6 +224,7 @@ pub(super) fn select_archer_tactical_targets(
             &animals_q,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let assigned_tower_cell = stationed_at.and_then(|stationed| {
             towers
@@ -229,6 +237,46 @@ pub(super) fn select_archer_tactical_targets(
         let retreat_mode = utility_intent
             .is_some_and(|intent| intent.kind == NpcUtilityIntentKind::Retreat)
             || is_critical_combat_hp(hp);
+
+        let (retreat_latch, hold_latch) = match nearest_enemy {
+            Some((_, enemy_dist)) => {
+                let mut retreat_latch = hysteresis.map(|h| h.retreat_latched).unwrap_or(false);
+                let mut hold_latch = hysteresis.map(|h| h.hold_latched).unwrap_or(false);
+
+                if retreat_latch {
+                    if enemy_dist >= crate::navigation::ARCHER_RETREAT_RELEASE_CELLS {
+                        retreat_latch = false;
+                    }
+                } else if enemy_dist <= crate::navigation::ARCHER_RETREAT_ENTER_CELLS {
+                    retreat_latch = true;
+                }
+
+                let hold_min_expanded = crate::navigation::ARCHER_HOLD_RANGE_MIN_CELLS
+                    - crate::navigation::ARCHER_HOLD_HYSTERESIS_CELLS;
+                let hold_max_expanded = crate::navigation::ARCHER_HOLD_RANGE_MAX_CELLS
+                    + crate::navigation::ARCHER_HOLD_HYSTERESIS_CELLS;
+
+                if hold_latch {
+                    if enemy_dist < hold_min_expanded || enemy_dist > hold_max_expanded {
+                        hold_latch = false;
+                    }
+                } else if enemy_dist >= crate::navigation::ARCHER_HOLD_RANGE_MIN_CELLS
+                    && enemy_dist <= crate::navigation::ARCHER_HOLD_RANGE_MAX_CELLS
+                {
+                    hold_latch = true;
+                }
+
+                commands.entity(entity).insert(super::ArcherTacticalHysteresis {
+                    retreat_latched: retreat_latch,
+                    hold_latched: hold_latch,
+                });
+                (retreat_latch, hold_latch)
+            }
+            None => {
+                commands.entity(entity).remove::<super::ArcherTacticalHysteresis>();
+                (false, false)
+            }
+        };
 
         let desired_target = if retreat_mode {
             nearest_enemy
@@ -265,7 +313,7 @@ pub(super) fn select_archer_tactical_targets(
                 && enemy_dist <= crate::navigation::ARCHER_ALERT_RANGE_CELLS
             {
                 assigned_tower_cell
-            } else if enemy_dist <= crate::navigation::ARCHER_RETREAT_RANGE_CELLS {
+            } else if retreat_latch {
                 choose_archer_retreat_cell(&tilemap, &occupancy, cell.0, enemy_cell).or_else(|| {
                     choose_archer_support_cell(
                         &tilemap,
@@ -276,9 +324,7 @@ pub(super) fn select_archer_tactical_targets(
                         &allied_npcs,
                     )
                 })
-            } else if enemy_dist >= crate::navigation::ARCHER_HOLD_RANGE_MIN_CELLS
-                && enemy_dist <= crate::navigation::ARCHER_HOLD_RANGE_MAX_CELLS
-            {
+            } else if hold_latch {
                 None
             } else {
                 choose_archer_support_cell(
@@ -301,7 +347,7 @@ pub(super) fn select_archer_tactical_targets(
             Some(target_cell) if target_cell != cell.0 => {
                 commands.entity(entity).insert(NpcCombatNavPlan {
                     goal: NpcMotionGoal::Tactical,
-                    position: cell_center_local(target_cell),
+                    position: cell_center_local(target_cell, &map_grid),
                 });
             }
             _ => clear_combat_nav_plan(&mut commands, entity),
@@ -312,6 +358,7 @@ pub(super) fn select_archer_tactical_targets(
 pub(super) fn select_melee_tactical_targets(
     mut commands: Commands,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
@@ -325,6 +372,7 @@ pub(super) fn select_melee_tactical_targets(
             Option<&AssignedBarracks>,
             Option<&NpcUtilityIntent>,
             &NpcKind,
+            Option<&super::LancerTacticalHysteresis>,
         ),
         With<Npc>,
     >,
@@ -351,13 +399,20 @@ pub(super) fn select_melee_tactical_targets(
         (With<Animal>, Without<Npc>),
     >,
 ) {
-    for (entity, owner, cell, hp, sleep, assigned_barracks, utility_intent, kind) in &lancers {
+    for (entity, owner, cell, hp, sleep, assigned_barracks, utility_intent, kind, hysteresis) in
+        &lancers
+    {
         if !matches!(
             kind,
-            NpcKind::Lancer | NpcKind::Warrior | NpcKind::Barrel | NpcKind::Torch
+            NpcKind::Lancer
+                | NpcKind::Warrior
+                | NpcKind::Barrel
+                | NpcKind::Torch
+                | NpcKind::Goblin
         ) || sleep.sleeping
         {
             clear_combat_nav_plan(&mut commands, entity);
+            commands.entity(entity).remove::<super::LancerTacticalHysteresis>();
             continue;
         }
         if utility_intent.is_none_or(|intent| {
@@ -369,6 +424,7 @@ pub(super) fn select_melee_tactical_targets(
             )
         }) {
             clear_combat_nav_plan(&mut commands, entity);
+            commands.entity(entity).remove::<super::LancerTacticalHysteresis>();
             continue;
         }
 
@@ -388,6 +444,7 @@ pub(super) fn select_melee_tactical_targets(
             &animals_q,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let nearest_enemy = nearest_archer_enemy_cell(
             *owner,
@@ -397,7 +454,33 @@ pub(super) fn select_melee_tactical_targets(
             &animals_q,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
+
+        let latch_dist = archer_enemy
+            .map(|(_, d)| d)
+            .or_else(|| nearest_enemy.map(|(_, d)| d));
+
+        let engage_latched = match latch_dist {
+            Some(d) => {
+                let mut latched = hysteresis.map(|h| h.engage_latched).unwrap_or(false);
+                if latched {
+                    if d >= crate::navigation::LANCER_ENGAGE_RELEASE_CELLS {
+                        latched = false;
+                    }
+                } else if d <= crate::navigation::LANCER_ENGAGE_ENTER_CELLS {
+                    latched = true;
+                }
+                commands.entity(entity).insert(super::LancerTacticalHysteresis {
+                    engage_latched: latched,
+                });
+                latched
+            }
+            None => {
+                commands.entity(entity).remove::<super::LancerTacticalHysteresis>();
+                false
+            }
+        };
 
         let retreat_mode = utility_intent
             .is_some_and(|intent| intent.kind == NpcUtilityIntentKind::Retreat)
@@ -410,14 +493,14 @@ pub(super) fn select_melee_tactical_targets(
                 })
                 .or(barracks_cell)
                 .or_else(|| nearest_owned_footprint_cell(*owner, cell.0, &castles))
-        } else if let Some((enemy_cell, enemy_dist)) = archer_enemy {
-            if enemy_dist <= crate::navigation::LANCER_ALERT_RANGE_CELLS {
+        } else if let Some((enemy_cell, _)) = archer_enemy {
+            if engage_latched {
                 choose_lancer_engage_cell(&tilemap, &occupancy, cell.0, enemy_cell)
             } else {
                 barracks_cell
             }
-        } else if let Some((enemy_cell, enemy_dist)) = nearest_enemy {
-            if enemy_dist <= crate::navigation::LANCER_ALERT_RANGE_CELLS {
+        } else if let Some((enemy_cell, _)) = nearest_enemy {
+            if engage_latched {
                 choose_lancer_engage_cell(&tilemap, &occupancy, cell.0, enemy_cell)
             } else {
                 barracks_cell
@@ -430,7 +513,7 @@ pub(super) fn select_melee_tactical_targets(
             Some(target_cell) if target_cell != cell.0 => {
                 commands.entity(entity).insert(NpcCombatNavPlan {
                     goal: NpcMotionGoal::Tactical,
-                    position: cell_center_local(target_cell),
+                    position: cell_center_local(target_cell, &map_grid),
                 });
             }
             _ => clear_combat_nav_plan(&mut commands, entity),

@@ -13,7 +13,7 @@ use bevy_ghx_proc_gen::proc_gen::{
 };
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
-use crate::map::TileKind;
+use crate::map::{TileKind, TileMap};
 
 #[derive(Resource, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MapGenConfig {
@@ -390,6 +390,45 @@ fn apply_coastal_transitions(
     }
 
     tiles
+}
+
+/// Компактная арена 20×20 для dev-сценариев (Textures / Combat / Fight / Quests):
+/// не меньше трети площади — вода, на суше — горы, у кромки воды — берег и песок.
+pub fn build_dev_demo_arena_tilemap() -> TileMap {
+    const W: u32 = 20;
+    const H: u32 = 20;
+    let area = (W * H) as usize;
+    let mut tiles = vec![TileKind::Grass; area];
+
+    // Правая полоса: 7×20 = 140 клеток ≈ 35% карты (≥ ⅓).
+    let water_cols: u32 = 7;
+    for y in 0..H {
+        for x in (W - water_cols)..W {
+            tiles[(y * W + x) as usize] = TileKind::Water;
+        }
+    }
+
+    // Горы на «суше» (левый нижний квадрант), без пересечения с водой.
+    for y in 14..18 {
+        for x in 2..6 {
+            tiles[(y * W + x) as usize] = TileKind::Mountains;
+        }
+    }
+
+    let config = MapGenConfig {
+        seed: Some(0xD0D3_005C_3E_u64),
+        sand_weight: 0.34,
+        shore_straight_weight: 0.52,
+        shore_corner_weight: 0.36,
+        ..Default::default()
+    };
+    let tiles = apply_coastal_transitions(UVec2::new(W, H), tiles, &config);
+
+    TileMap {
+        width: W,
+        height: H,
+        tiles,
+    }
 }
 
 fn smooth_water_bodies(grid_cells: UVec2, tiles: Vec<TileKind>) -> Vec<TileKind> {

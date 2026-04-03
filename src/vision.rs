@@ -5,7 +5,7 @@ use game_types::{LookDirection, Vision};
 use crate::{
     animals::{Animal, AnimalKind},
     hud::HudPointerBlock,
-    map::{HoveredCell, cell_center_local, world_pos_to_cell},
+    map::{HoveredCell, MapGridDimensions, cell_center_local, world_pos_to_cell},
     npcs::{MapCell, Npc},
     physics::line_of_sight_clear,
 };
@@ -63,6 +63,7 @@ pub fn clear_invalid_hovered_actor(
 pub fn update_hovered_actor(
     hud_block: Res<HudPointerBlock>,
     hovered: Res<HoveredCell>,
+    grid: Res<MapGridDimensions>,
     mut hovered_actor: ResMut<HoveredActor>,
     npcs: Query<(Entity, &MapCell), With<Npc>>,
     animals: Query<(Entity, &Transform), (With<Animal>, Without<Npc>)>,
@@ -77,14 +78,35 @@ pub fn update_hovered_actor(
         return;
     };
 
-    let hovered_world = cell_center_local(cell);
+    // Пока клетка под курсором и блок HUD не менялись, достаточно проверить прошлый актор (O(1)).
+    // Полный перебор нужен при смене клетки/блока или если актор ушёл с клетки.
+    if !hovered.is_changed() && !hud_block.is_changed() {
+        if let Some(prev) = hovered_actor.0 {
+            if npcs
+                .get(prev)
+                .is_ok_and(|(_, npc_cell)| npc_cell.0 == cell)
+            {
+                return;
+            }
+            if animals
+                .get(prev)
+                .is_ok_and(|(_, tf)| {
+                    world_pos_to_cell(tf.translation.truncate(), &grid) == Some(cell)
+                })
+            {
+                return;
+            }
+        }
+    }
+
+    let hovered_world = cell_center_local(cell, &grid);
     let npc_hit = npcs
         .iter()
         .find(|(_, npc_cell)| npc_cell.0 == cell)
         .map(|(entity, _)| entity);
     let animal_hit = animals
         .iter()
-        .filter(|(_, tf)| world_pos_to_cell(tf.translation.truncate()) == Some(cell))
+        .filter(|(_, tf)| world_pos_to_cell(tf.translation.truncate(), &grid) == Some(cell))
         .min_by(|(_, a), (_, b)| {
             hovered_world
                 .distance_squared(a.translation.truncate())

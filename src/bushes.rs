@@ -7,7 +7,9 @@ use sheep::MoverOccupancy;
 
 use crate::{
     gatherables::{WoodSource, WoodSourceKind},
-    map::{CELL_SIZE, MapRootEntity, WorldSeedCandidates, YSort, cell_center_local},
+    map::{
+        CELL_SIZE, MapGridDimensions, MapRootEntity, WorldSeedCandidates, YSort, cell_center_local,
+    },
     map_procgen::MapGenConfig,
     save_game::PlayingFromSave,
 };
@@ -78,6 +80,7 @@ pub fn setup_bushes(
     balance: Res<GameBalance>,
     mover_occupancy: Res<MoverOccupancy>,
     from_save: Res<PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
 ) {
     commands.insert_resource(BushAssets {
         images: [
@@ -116,7 +119,7 @@ pub fn setup_bushes(
     let bush_count = desired.max(BUSH_MIN_COUNT).min(candidates.len());
 
     for cell in candidates.into_iter().take(bush_count) {
-        spawn_bush(&mut commands, map_root.0, &balance, &mut rng, cell);
+        spawn_bush(&mut commands, map_root.0, &balance, &mut rng, cell, &grid);
     }
 }
 
@@ -158,6 +161,7 @@ fn spawn_bush(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let variant = match rng.random_range(0..4) {
         0 => BushVariant::Bush1,
@@ -168,7 +172,7 @@ fn spawn_bush(
     let wood_left = rng.random_range(balance.bush.wood_min..=balance.bush.wood_max);
     let frame = rng.random_range(0..BUSH_FRAMES);
 
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.18..=CELL_SIZE.x * 0.18),
             rng.random_range(-CELL_SIZE.y * 0.16..=CELL_SIZE.y * 0.12),

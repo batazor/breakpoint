@@ -53,6 +53,7 @@ impl Plugin for BirdPlugin {
                 (
                     update_birds,
                     move_birds,
+                    sync_bird_flight_shadows,
                     animate_birds,
                     sync_bird_sprite_clip,
                 )
@@ -63,6 +64,10 @@ impl Plugin for BirdPlugin {
 
 #[derive(Component)]
 pub struct Bird;
+
+/// Дочерний спрайт тени на земле, виден только в полёте (`!on_ground`).
+#[derive(Component)]
+struct BirdFlightShadow;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BirdClip {
@@ -335,6 +340,35 @@ fn update_birds(
     }
 }
 
+fn sync_bird_flight_shadows(
+    birds: Query<(&Transform, &BirdBrain), (With<Bird>, Without<BirdFlightShadow>)>,
+    mut shadows: Query<
+        (&ChildOf, &mut Transform, &mut Visibility),
+        (With<BirdFlightShadow>, Without<Bird>),
+    >,
+) {
+    const SHADOW_XY: Vec2 = Vec2::new(3.0, -5.0);
+    let ground_z = BIRD_GROUND_Z - 0.05;
+
+    for (child_of, mut stf, mut vis) in &mut shadows {
+        let Ok((bird_tf, brain)) = birds.get(child_of.parent()) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        let flying =
+            !brain.on_ground && brain.state != BirdState::Dead && brain.clip != BirdClip::Dead;
+        if flying {
+            *vis = Visibility::Inherited;
+            stf.translation.x = SHADOW_XY.x;
+            stf.translation.y = SHADOW_XY.y;
+            // Чтобы тень лежала на слое земли при любом Z птицы в полёте.
+            stf.translation.z = ground_z - bird_tf.translation.z;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
 fn move_birds(
     time: Res<Time>,
     mut birds: Query<
@@ -504,6 +538,22 @@ fn spawn_bird(
                 CELL_SIZE.x / BIRD_FRAME_PX as f32 * BIRD_WORLD_SCALE,
             )),
         ))
+        .with_children(|parent| {
+            parent.spawn((
+                Name::new("BirdFlightShadow"),
+                BirdFlightShadow,
+                Sprite {
+                    color: Color::srgba(0.06, 0.08, 0.12, 0.48),
+                    custom_size: Some(Vec2::new(
+                        CELL_SIZE.x * 0.44,
+                        CELL_SIZE.y * 0.28,
+                    )),
+                    ..default()
+                },
+                Transform::from_translation(Vec3::new(3.0, -5.0, 0.0)),
+                Visibility::Hidden,
+            ));
+        })
         .id();
     commands.entity(map_root).add_child(bird);
 }

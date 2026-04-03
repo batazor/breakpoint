@@ -13,11 +13,11 @@ pub(super) fn is_combat_kind(kind: NpcKind) -> bool {
 }
 
 pub(super) fn is_worker_kind(kind: NpcKind) -> bool {
-    matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+    matches!(kind, NpcKind::Settler | NpcKind::Goblin)
 }
 
 pub(super) fn uses_civilian_needs_profile(kind: NpcKind) -> bool {
-    matches!(kind, NpcKind::Pawn | NpcKind::Monk)
+    matches!(kind, NpcKind::Settler | NpcKind::Monk)
 }
 
 pub(super) fn uses_shared_rest_profile(kind: NpcKind) -> bool {

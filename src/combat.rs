@@ -18,7 +18,9 @@ use crate::fx::{SpriteFlash, SpriteFx, SpriteFxKind};
 use crate::game_audio::GameplayAudioEvent;
 use crate::gold::GoldMine;
 use crate::inventory::{EquippedTool, Inventory, ItemKind, spawn_world_item};
-use crate::map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, YSort, world_pos_to_cell};
+use crate::map::{
+    CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, YSort, world_pos_to_cell,
+};
 use crate::npc_ai::{NpcMeleeAttackPlan, NpcRangedAttackPlan};
 use crate::npcs::{
     GoblinDeathFx, Hunger, MapCell, Npc, NpcAnimation, NpcAnimationState, NpcAssets,
@@ -30,6 +32,7 @@ use crate::resources::{
     effective_ai_status_between,
 };
 use crate::time_of_day::GameClock;
+use crate::particles::GroundDustBurstEvent;
 use crate::physics::CombatHitbox;
 use crate::physics::COMBAT_GRAVITY;
 use crate::vision::can_see_target;
@@ -160,8 +163,10 @@ fn ballistic_initial_velocity(start: Vec2, end: Vec2, flight_secs: f32, gravity:
 fn finalize_arrow_projectile(
     commands: &mut Commands,
     damage: &mut MessageWriter<DamageEvent>,
+    dust: &mut MessageWriter<GroundDustBurstEvent>,
     combat_assets: &CombatAssets,
     tilemap: &TileMap,
+    grid: &MapGridDimensions,
     npc_targets: &Query<(Entity, &PlayerId, &Transform), (With<Npc>, Without<ArrowProjectile>)>,
     building_targets: &Query<
         (Entity, &PlayerId, &Transform),
@@ -189,12 +194,19 @@ fn finalize_arrow_projectile(
         };
         ImpactFxKind::Fire(variant)
     } else {
-        world_pos_to_cell(impact_pos.truncate())
+        world_pos_to_cell(impact_pos.truncate(), grid)
             .and_then(|cell| tilemap.get(cell))
             .filter(|kind| matches!(kind, TileKind::Water))
             .map(|_| ImpactFxKind::Water)
             .unwrap_or(ImpactFxKind::Ground)
     };
+
+    if matches!(impact_kind, ImpactFxKind::Ground) {
+        dust.write(GroundDustBurstEvent {
+            position: impact_pos,
+            spray_direction: velocity_dir,
+        });
+    }
 
     commands.spawn((
         Name::new("ArrowImpactFx"),
@@ -283,10 +295,10 @@ fn finalize_arrow_projectile(
     }
 
     if matches!(arrow.kind, ArrowProjectileKind::Dynamite) {
-        if let Some(impact_cell) = world_pos_to_cell(impact_pos.truncate()) {
+        if let Some(impact_cell) = world_pos_to_cell(impact_pos.truncate(), grid) {
             for (target, target_owner, target_tf) in npc_targets.iter() {
                 let _ = target_owner;
-                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate(), grid) else {
                     continue;
                 };
                 if let Some(amount) =
@@ -301,7 +313,7 @@ fn finalize_arrow_projectile(
             }
             for (target, target_owner, target_tf) in building_targets.iter() {
                 let _ = target_owner;
-                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate(), grid) else {
                     continue;
                 };
                 if let Some(amount) =
@@ -316,7 +328,7 @@ fn finalize_arrow_projectile(
             }
             for (target, target_tf, tamed_by) in animal_targets.iter() {
                 let _ = tamed_by;
-                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate()) else {
+                let Some(target_cell) = world_pos_to_cell(target_tf.translation.truncate(), grid) else {
                     continue;
                 };
                 if let Some(amount) =
@@ -348,8 +360,10 @@ pub fn animate_arrow_projectiles(
     mut commands: Commands,
     time: Res<Time>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     combat_assets: Res<CombatAssets>,
     mut damage: MessageWriter<DamageEvent>,
+    mut dust: MessageWriter<GroundDustBurstEvent>,
     mut arrows: Query<
         (
             Entity,
@@ -438,8 +452,10 @@ pub fn animate_arrow_projectiles(
             finalize_arrow_projectile(
                 &mut commands,
                 &mut damage,
+                &mut dust,
                 &combat_assets,
                 &tilemap,
+                &grid,
                 &npc_targets,
                 &building_targets,
                 &animal_targets,
@@ -460,7 +476,9 @@ pub fn projectile_collision_outcomes(
     mut commands: Commands,
     mut collision_reader: MessageReader<CollisionStart>,
     mut damage: MessageWriter<DamageEvent>,
+    mut dust: MessageWriter<GroundDustBurstEvent>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     combat_assets: Res<CombatAssets>,
     projectiles: Query<(Entity, &ArrowProjectile, &Transform, &LinearVelocity), With<ArrowProjectile>>,
     hitboxes: Query<(), With<CombatHitbox>>,
@@ -501,8 +519,10 @@ pub fn projectile_collision_outcomes(
             finalize_arrow_projectile(
                 &mut commands,
                 &mut damage,
+                &mut dust,
                 &combat_assets,
                 &tilemap,
+                &grid,
                 &npc_targets,
                 &building_targets,
                 &animal_targets,
@@ -521,8 +541,10 @@ pub fn projectile_collision_outcomes(
         finalize_arrow_projectile(
             &mut commands,
             &mut damage,
+            &mut dust,
             &combat_assets,
             &tilemap,
+            &grid,
             &npc_targets,
             &building_targets,
             &animal_targets,

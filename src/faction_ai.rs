@@ -841,10 +841,6 @@ pub fn request_ui_kit_demo_description(
     demo: Res<crate::hud::UiKitDemoNpcKind>,
     mut runtime: ResMut<DescriptionAiRuntime>,
 ) {
-    if !config.enabled {
-        return;
-    }
-
     let kind = demo.0;
     let cache_key = description_cache_key_ui_kit(kind);
     let now = time.elapsed_secs_f64();
@@ -1088,6 +1084,7 @@ pub fn collect_description_ai_responses(mut runtime: ResMut<DescriptionAiRuntime
 pub fn apply_faction_ai_build_actions(
     runtime: ResMut<FactionAiRuntime>,
     tilemap: Res<TileMap>,
+    grid: Res<crate::map::MapGridDimensions>,
     occupancy: Res<sheep::MoverOccupancy>,
     players: Query<(&PlayerId, &Stockpile), With<Player>>,
     buildings: Query<(&PlayerId, &Building, &BuildingFootprint), With<Building>>,
@@ -1115,6 +1112,7 @@ pub fn apply_faction_ai_build_actions(
             *owner,
             next_action.building_kind,
             &tilemap,
+            &grid,
             &occupancy,
             &buildings,
             &sites,
@@ -1258,7 +1256,7 @@ fn build_snapshot(
         .iter()
         .filter(|(_, owner, kind, _, sleep, equipped, motion)| {
             **owner == player_id
-                && matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+                && matches!(kind, NpcKind::Settler | NpcKind::Goblin)
                 && !sleep.sleeping
                 && equipped.is_some_and(|tool| tool.kind == ItemKind::Hammer)
                 && motion.is_none_or(|motion| motion.goal != NpcMotionGoal::Raid)
@@ -1420,6 +1418,7 @@ fn find_owner_build_site_cell(
     owner: PlayerId,
     kind: BuildingKind,
     tilemap: &TileMap,
+    grid: &crate::map::MapGridDimensions,
     occupancy: &sheep::MoverOccupancy,
     buildings: &Query<(&PlayerId, &Building, &BuildingFootprint), With<Building>>,
     sites: &Query<(&PlayerId, &BuildingFootprint), With<ConstructionSite>>,
@@ -1443,7 +1442,7 @@ fn find_owner_build_site_cell(
         .iter()
         .map(|(_, footprint)| *footprint)
         .collect::<Vec<_>>();
-    let owner_ctx = build_owner_build_context(owner_buildings, all_buildings, all_sites);
+    let owner_ctx = build_owner_build_context(owner_buildings, all_buildings, all_sites, grid);
     let mut blocked_cells = std::collections::HashSet::new();
     for y in 0..tilemap.height as i32 {
         for x in 0..tilemap.width as i32 {
@@ -1453,7 +1452,7 @@ fn find_owner_build_site_cell(
             }
         }
     }
-    choose_build_site_origin(kind, tilemap, &blocked_cells, &owner_ctx)
+    choose_build_site_origin(kind, tilemap, &blocked_cells, &owner_ctx, grid)
 }
 
 fn map_service_building_kind(kind: BuildingKind) -> Option<ServiceBuildingKind> {
@@ -1475,7 +1474,6 @@ fn map_service_building_kind(kind: BuildingKind) -> Option<ServiceBuildingKind> 
 
 fn map_service_unit_kind(kind: NpcKind) -> Option<ServiceUnitKind> {
     Some(match kind {
-        NpcKind::Pawn => ServiceUnitKind::Pawn,
         NpcKind::Settler => ServiceUnitKind::Pawn,
         NpcKind::Goblin => ServiceUnitKind::Pawn,
         NpcKind::Archer => ServiceUnitKind::Archer,
@@ -1506,7 +1504,7 @@ fn map_building_kind(kind: &str) -> Option<BuildingKind> {
 
 fn map_unit_kind(kind: &str) -> Option<NpcKind> {
     Some(match kind {
-        "pawn" => NpcKind::Pawn,
+        "pawn" | "settler" => NpcKind::Settler,
         "archer" => NpcKind::Archer,
         "lancer" => NpcKind::Lancer,
         "warrior" => NpcKind::Warrior,
@@ -1917,7 +1915,7 @@ mod tests {
             .spawn((
                 Npc,
                 owner,
-                NpcKind::Pawn,
+                NpcKind::Settler,
                 Hp::full(100),
                 Sleep::default(),
                 EquippedTool {
@@ -2048,7 +2046,7 @@ mod tests {
         app.world_mut().spawn((
             Npc,
             owner,
-            NpcKind::Pawn,
+            NpcKind::Settler,
             Hp::full(100),
             Sleep::default(),
             EquippedTool {

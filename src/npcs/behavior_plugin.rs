@@ -6,7 +6,7 @@ use crate::{
     asset_loading::in_playing_state,
     cats::Cat,
     inventory::{ItemKind, sync_equipped_tools_with_inventory},
-    map::{CELL_SIZE, cell_center_local},
+    map::{CELL_SIZE, MapGridDimensions, cell_center_local},
     navigation::sync_npc_navigation_agents,
     npc_balance::{HUNGER_SEEK_THRESHOLD, HUNGER_STARVING_THRESHOLD},
     resources::{Player, Stockpile},
@@ -34,6 +34,7 @@ type AutoEquipNpcQuery<'w, 's> = Query<
 
 #[derive(SystemParam)]
 struct AutoEquipWorld<'w, 's> {
+    map_grid: Res<'w, MapGridDimensions>,
     faction_diplomacy: Query<'w, 's, (&'static PlayerId, &'static FactionDiplomacy), With<Player>>,
     faction_power: Query<'w, 's, (&'static PlayerId, &'static FactionPower), With<Player>>,
     npcs: AutoEquipNpcQuery<'w, 's>,
@@ -93,6 +94,7 @@ impl Plugin for NpcBehaviorPlugin {
 
 fn auto_socialize_unhappy_npcs(
     time: Res<Time>,
+    map_grid: Res<MapGridDimensions>,
     mut memories: MessageWriter<NpcMemoryEvent>,
     npcs: Query<
         (
@@ -142,7 +144,7 @@ fn auto_socialize_unhappy_npcs(
             npc_relations_q.get(left_entity),
         ) {
             if left_social.talk_cooldown_secs <= 0.0 {
-                let left_pos = cell_center_local(left_cell);
+                let left_pos = cell_center_local(left_cell, &map_grid);
                 let mut best_cat = None;
                 let mut best_dist_sq = (CELL_SIZE.x * NPC_SOCIALIZE_RANGE_CELLS as f32 * 1.8)
                     * (CELL_SIZE.x * NPC_SOCIALIZE_RANGE_CELLS as f32 * 1.8);
@@ -285,12 +287,16 @@ fn age_npc_memories(
 
 fn apply_npc_memory_events(
     mut events: MessageReader<NpcMemoryEvent>,
-    mut npcs: Query<(&mut NpcMemoryLog, &mut NpcSocialMemory, &NpcTraits), With<Npc>>,
+    mut npcs: Query<(&mut NpcMemoryLog, &mut NpcSocialMemory, &NpcTraits, &PlayerId), With<Npc>>,
+    mut cat_pet: ResMut<crate::quests::CatPetStatus>,
 ) {
     for event in events.read() {
-        let Ok((mut log, mut social, traits)) = npcs.get_mut(event.target) else {
+        let Ok((mut log, mut social, traits, owner)) = npcs.get_mut(event.target) else {
             continue;
         };
+        if event.kind == NpcMemoryKind::PettedCat {
+            cat_pet.mark_cat_interaction(owner.0);
+        }
         let scaled_intensity = match event.kind {
             NpcMemoryKind::TalkedToNpc | NpcMemoryKind::PettedCat => {
                 event.intensity * traits.social_need
@@ -442,7 +448,7 @@ fn auto_equip_npc_tools(mut commands: Commands, world: AutoEquipWorld) {
                                 animal_tf.map(|tf| {
                                     tf.translation
                                         .truncate()
-                                        .distance(cell_center_local(npc_cell.0))
+                                        .distance(cell_center_local(npc_cell.0, &*world.map_grid))
                                         <= CELL_SIZE.x * 3.0
                                 })
                             })
@@ -465,7 +471,7 @@ fn auto_equip_npc_tools(mut commands: Commands, world: AutoEquipWorld) {
                             && other_tf
                                 .translation
                                 .truncate()
-                                .distance(cell_center_local(npc_cell.0))
+                                .distance(cell_center_local(npc_cell.0, &*world.map_grid))
                                 <= CELL_SIZE.x * 4.0
                     })
                 || world
@@ -483,10 +489,10 @@ fn auto_equip_npc_tools(mut commands: Commands, world: AutoEquipWorld) {
                         ) && building_tf
                             .translation
                             .truncate()
-                            .distance(cell_center_local(npc_cell.0))
+                            .distance(cell_center_local(npc_cell.0, &*world.map_grid))
                             <= CELL_SIZE.x * 4.0
                     });
-        let npc_pos = cell_center_local(npc_cell.0);
+        let npc_pos = cell_center_local(npc_cell.0, &*world.map_grid);
         let mineable_nearby = world
             .rock_q
             .iter()
@@ -520,7 +526,7 @@ fn auto_equip_npc_tools(mut commands: Commands, world: AutoEquipWorld) {
                 NpcRole::Goblin if inventory.has_tool(ItemKind::Hammer) => Some(ItemKind::Hammer),
                 NpcRole::Lancer => None,
                 NpcRole::Monk => None,
-                NpcRole::Pawn if inventory.has_tool(ItemKind::Axe) => Some(ItemKind::Axe),
+                NpcRole::Settler if inventory.has_tool(ItemKind::Axe) => Some(ItemKind::Axe),
                 NpcRole::Warrior if inventory.has_tool(ItemKind::Sword) => Some(ItemKind::Sword),
                 NpcRole::Soldier if inventory.has_tool(ItemKind::Axe) => Some(ItemKind::Axe),
                 NpcRole::Archer => None,
@@ -762,7 +768,10 @@ fn update_npc_sleep(
             } else {
                 sleep.rest = (sleep.rest - time.delta_secs() * SLEEP_DECAY_PER_SEC).max(0.0);
             }
-            if scheduled_sleep || sleep.rest <= SLEEP_START_THRESHOLD {
+            if sleep.rest <= SLEEP_START_THRESHOLD {
+                sleep.sleeping = true;
+            } else if scheduled_sleep && sleep.rest < SLEEP_WAKE_THRESHOLD {
+                // Night schedule: lie down only if rest is not already topped off.
                 sleep.sleeping = true;
             }
         }

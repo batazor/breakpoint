@@ -4,11 +4,29 @@ use crate::resources::{PlayerId, Stockpile};
 
 use super::quest_types::*;
 
+pub fn build_quest_by_id(
+    id: QuestId,
+    owner: PlayerId,
+    stockpile: Stockpile,
+    npc_count: usize,
+    balance: &GameBalance,
+) -> QuestEntry {
+    match id {
+        QuestId::BuildCampfire => build_campfire_quest(owner),
+        QuestId::BuildTent => build_tent_quest(owner),
+        QuestId::BuildBed => build_bed_quest(owner),
+        QuestId::PetCat => pet_cat_quest(owner),
+        QuestId::GatherDailyFood => gather_daily_food_quest(owner, stockpile, npc_count, balance),
+        QuestId::FirstUpgrade => intro_upgrade_quest(owner),
+    }
+}
+
 pub fn intro_upgrade_quest(owner: PlayerId) -> QuestEntry {
     QuestEntry {
         id: QuestId::FirstUpgrade,
-        title: "Raise The First Stronghold".to_string(),
-        description: "Upgrade any of your buildings to level 2. This locks in the first step from a camp into a real settlement.".to_string(),
+        title: QuestId::FirstUpgrade.display_title().to_string(),
+        description: "Улучши любое из своих зданий до 2 уровня — это первый шаг от лагеря к полноценному поселению."
+            .to_string(),
         objective: QuestObjective::BuildingLevelReached {
             owner: owner.0,
             target_level: 2,
@@ -28,7 +46,7 @@ pub fn intro_upgrade_quest(owner: PlayerId) -> QuestEntry {
 pub fn build_campfire_quest(owner: PlayerId) -> QuestEntry {
     QuestEntry {
         id: QuestId::BuildCampfire,
-        title: "Развести костёр".to_string(),
+        title: QuestId::BuildCampfire.display_title().to_string(),
         description:
             "Поставь костёр. Он даст тепло и свет ночью, когда у лагеря ещё нет нормального укрытия."
                 .to_string(),
@@ -51,7 +69,7 @@ pub fn build_campfire_quest(owner: PlayerId) -> QuestEntry {
 pub fn build_tent_quest(owner: PlayerId) -> QuestEntry {
     QuestEntry {
         id: QuestId::BuildTent,
-        title: "Собрать палатку".to_string(),
+        title: QuestId::BuildTent.display_title().to_string(),
         description:
             "Поставь палатку, чтобы не спать под открытым небом. Даже первому поселенцу нужно место для отдыха."
                 .to_string(),
@@ -74,7 +92,7 @@ pub fn build_tent_quest(owner: PlayerId) -> QuestEntry {
 pub fn build_bed_quest(owner: PlayerId) -> QuestEntry {
     QuestEntry {
         id: QuestId::BuildBed,
-        title: "Сделать кровать".to_string(),
+        title: QuestId::BuildBed.display_title().to_string(),
         description:
             "Сделай кровать, чтобы поселенцы могли полноценно отдыхать. Хорошая кровать помогает восстановлению сил."
                 .to_string(),
@@ -97,7 +115,7 @@ pub fn build_bed_quest(owner: PlayerId) -> QuestEntry {
 pub fn pet_cat_quest(owner: PlayerId) -> QuestEntry {
     QuestEntry {
         id: QuestId::PetCat,
-        title: "Погладить кота".to_string(),
+        title: QuestId::PetCat.display_title().to_string(),
         description:
             "Иногда даже лучники и воины нуждаются в момент нежности. Погладь лагерного кота — он это заслужил!"
                 .to_string(),
@@ -159,7 +177,7 @@ pub fn gather_daily_food_quest(
 
     QuestEntry {
         id: QuestId::GatherDailyFood,
-        title: "Собрать еду на день".to_string(),
+        title: QuestId::GatherDailyFood.display_title().to_string(),
         description: format!(
             "{}\n\nСейчас у нас {} еды. Доведи запас хотя бы до {}.",
             note, stockpile.food, target

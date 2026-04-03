@@ -9,7 +9,10 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{
     gatherables::{FoodSource, FoodSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, cell_center_local},
+    map::{
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, WorldSeedCandidates,
+        cell_center_local,
+    },
     map_procgen::MapGenConfig,
     save_game::PlayingFromSave,
 };
@@ -77,6 +80,7 @@ pub fn setup_ducks(
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
     from_save: Res<PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
 ) {
     commands.insert_resource(DuckAssets {
         image: asset_server.load("ducks/Rubber duck.png"),
@@ -110,7 +114,7 @@ pub fn setup_ducks(
     let duck_count = desired.max(DUCK_MIN_COUNT).min(candidates.len());
 
     for (_, cell) in candidates.into_iter().take(duck_count) {
-        spawn_duck(&mut commands, map_root.0, &balance, &mut rng, cell);
+        spawn_duck(&mut commands, map_root.0, &balance, &mut rng, cell, &grid);
     }
 }
 
@@ -120,13 +124,14 @@ pub(crate) fn spawn_duck(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let food_left = rng.random_range(balance.duck.food_min..=balance.duck.food_max);
     let display_name = generated_display_name(
         GeneratedNameKind::Duck,
         ((cell.x as u64) << 32) ^ ((cell.y as u64) << 16) ^ (food_left as u64) ^ 0xD0C0_0001,
     );
-    let anchor = cell_center_local(cell)
+    let anchor = cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.16..=CELL_SIZE.x * 0.16),
             rng.random_range(-CELL_SIZE.y * 0.12..=CELL_SIZE.y * 0.12),
@@ -193,6 +198,7 @@ pub(crate) fn spawn_saved_duck(
     cell: IVec2,
     food_left: u32,
     hp_current: u32,
+    grid: &MapGridDimensions,
 ) -> Entity {
     let mut rng = StdRng::seed_from_u64(
         ((cell.x as u64) << 32) ^ ((cell.y as u64) << 16) ^ (food_left as u64) ^ 0xD0C0_0001,
@@ -201,7 +207,7 @@ pub(crate) fn spawn_saved_duck(
         GeneratedNameKind::Duck,
         ((cell.x as u64) << 32) ^ ((cell.y as u64) << 16) ^ (food_left as u64) ^ 0xD0C0_0001,
     );
-    let anchor = cell_center_local(cell);
+    let anchor = cell_center_local(cell, grid);
     let duck = commands
         .spawn((
             Name::new(display_name),
@@ -285,6 +291,7 @@ pub fn animate_ducks(time: Res<Time>, mut q: Query<(&mut Duck, &mut DuckAnimatio
 pub fn float_ducks(
     time: Res<Time>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     mut q: Query<(
         &MoveSpeed,
         &mut DuckDrift,
@@ -301,7 +308,7 @@ pub fn float_ducks(
             if let Some(next_cell) = pick_duck_neighbor(&tilemap, drift.cell, &mut rng) {
                 drift.target_cell = next_cell;
                 drift.start = drift.anchor;
-                drift.end = random_anchor_in_cell(next_cell, &mut rng);
+                drift.end = random_anchor_in_cell(next_cell, &mut rng, &grid);
                 let distance = drift.start.distance(drift.end).max(1.0);
                 drift.move_timer = Timer::from_seconds(
                     (distance / move_speed.units_per_sec)
@@ -399,8 +406,12 @@ fn pick_duck_neighbor(tilemap: &TileMap, from: IVec2, rng: &mut impl Rng) -> Opt
     }
 }
 
-fn random_anchor_in_cell(cell: IVec2, rng: &mut impl Rng) -> Vec2 {
-    cell_center_local(cell)
+fn random_anchor_in_cell(
+    cell: IVec2,
+    rng: &mut impl Rng,
+    grid: &MapGridDimensions,
+) -> Vec2 {
+    cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.16..=CELL_SIZE.x * 0.16),
             rng.random_range(-CELL_SIZE.y * 0.12..=CELL_SIZE.y * 0.12),

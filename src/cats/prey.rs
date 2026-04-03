@@ -8,8 +8,8 @@ use crate::{
 };
 
 use super::{
-    CAT_ATTACK_ANIM_SECS, CAT_ATTACK_RANGE, CAT_HUNGER_RESTORE_FOOD, Cat, CatBrain, CatClip,
-    CatState, set_cat_pose,
+    CAT_ATTACK_ANIM_SECS, CAT_ATTACK_RANGE, CAT_DISTANCE_HYSTERESIS_EXTRA, CAT_HUNGER_RESTORE_FOOD,
+    Cat, CatBrain, CatClip, CatState, range_hysteresis_in_range, set_cat_pose,
 };
 
 pub(super) fn cats_hunt_prey(
@@ -105,6 +105,7 @@ pub(super) fn cats_hunt_prey(
         let mut birds = prey.p2();
         let Ok((_, prey_tf, mut prey_hp, mut prey_brain, death_day)) = birds.get_mut(target) else {
             brain.prey_target = None;
+            brain.prey_strike_latched = false;
             continue;
         };
         handle_prey_interaction(
@@ -217,7 +218,13 @@ fn handle_prey_interaction(
     already_dead: bool,
     mut apply_hit_state: impl FnMut(bool),
 ) -> bool {
-    let in_range = cat_tf.translation.truncate().distance(prey_pos) <= CAT_ATTACK_RANGE;
+    let dist = cat_tf.translation.truncate().distance(prey_pos);
+    let in_range = range_hysteresis_in_range(
+        &mut brain.prey_strike_latched,
+        dist,
+        CAT_ATTACK_RANGE,
+        CAT_ATTACK_RANGE + CAT_DISTANCE_HYSTERESIS_EXTRA,
+    );
     if already_dead || prey_hp.current == 0 {
         if in_range {
             brain.hunger = (brain.hunger + CAT_HUNGER_RESTORE_FOOD).min(100.0);
@@ -225,6 +232,7 @@ fn handle_prey_interaction(
             commands.entity(target).despawn();
         }
         brain.prey_target = None;
+        brain.prey_strike_latched = false;
         return true;
     }
     if !in_range || !brain.attack_cooldown.just_finished() {

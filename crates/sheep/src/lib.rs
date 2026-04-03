@@ -6,10 +6,14 @@ use bevy_northstar::prelude::*;
 use big_brain::prelude::*;
 use game_types::{
     DeathDrops, GameBalance, GeneratedNameKind, Hp, LookDirection, MoveSpeed, RelationClass,
-    Relations, Vision, generated_display_name,
+    Relations, Vision, YSort, apply_y_sort_from_translation, generated_display_name,
 };
 use rand::Rng;
 use std::collections::HashSet;
+
+/// Клетки, где спрайт кроны перекрывает проход (см. `register_tree_canopy_cell` в игре).
+#[derive(Resource, Default, Clone)]
+pub struct SheepTreeCanopyCells(pub HashSet<IVec2>);
 
 /// Размер одного кадра в пикселях (полосы 128px по высоте).
 pub const FRAME_PX: u32 = 128;
@@ -25,7 +29,9 @@ const IDLE_DWELL: (f32, f32) = (1.2, 3.0);
 const MOVE_STEP_SECS: f32 = 0.45;
 const GRAZE_SECS: f32 = 3.2;
 const GRAZE_CHANCE: f32 = 0.35;
-const Y_SORT_SCALE: f32 = 0.0001;
+/// Должен совпадать с `YSort::base_z` деревьев (`trees.rs`, 1.7). Раньше было 1.72 — из‑за +0.02
+/// овцы почти всегда рисовались поверх кроны, даже когда по Y должны быть «сзади» дерева.
+const SHEEP_Y_SORT_BASE_Z: f32 = 1.7 + 0.00003;
 const SHEEP_WORLD_SCALE: f32 = 1.84;
 const SHEEP_Y_OFFSET_FACTOR: f32 = 0.18;
 const SHEEP_WOBBLE_RADIUS_FACTOR: f32 = 0.12;
@@ -184,11 +190,6 @@ enum SheepClip {
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 struct SheepDisplayClip(SheepClip);
 
-#[derive(Component, Clone, Copy, Debug)]
-struct SheepYSort {
-    base_z: f32,
-}
-
 #[derive(Resource, Default)]
 struct SheepSpriteKit {
     idle_img: Handle<Image>,
@@ -224,6 +225,10 @@ struct WantWander;
 #[derive(Clone, Component, Debug, ScorerBuilder)]
 struct WantGraze;
 
+/// Системы овец до общего `sync_y_sort` в игре (анимация → спрайт → wobble).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SheepBeforeGlobalYSort;
+
 pub struct SheepPlugin;
 
 impl Plugin for SheepPlugin {
@@ -231,6 +236,7 @@ impl Plugin for SheepPlugin {
         app.init_resource::<MoverOccupancy>()
             .init_resource::<SheepSpawnPending>()
             .init_resource::<SheepSpriteKit>()
+            .init_resource::<SheepTreeCanopyCells>()
             .add_systems(Update, (sheep_prepare_assets, sheep_spawn).chain())
             .add_systems(
                 PreUpdate,
@@ -248,10 +254,11 @@ impl Plugin for SheepPlugin {
                     sheep_advance_animation,
                     sheep_sync_sprite,
                     sheep_wobble_in_place,
-                    sheep_sync_y_sort,
                 )
-                    .chain(),
-            );
+                    .chain()
+                    .in_set(SheepBeforeGlobalYSort),
+            )
+            .add_systems(Update, sheep_canopy_occlusion_visuals);
     }
 }
 
@@ -406,7 +413,9 @@ fn sheep_spawn(
                             max_secs: IDLE_DWELL.1,
                         }),
                     Sprite::from_atlas_image(kit.idle_img.clone(), atlas),
-                    SheepYSort { base_z: 1.72 },
+                    YSort {
+                        base_z: SHEEP_Y_SORT_BASE_Z,
+                    },
                     SheepMotion {
                         start: local.truncate(),
                         end: local.truncate(),
@@ -990,9 +999,26 @@ fn random_wobble_hold(rng: &mut impl Rng) -> f32 {
     rng.random_range(SHEEP_WOBBLE_HOLD_MIN..=SHEEP_WOBBLE_HOLD_MAX)
 }
 
-fn sheep_sync_y_sort(mut q: Query<(&SheepYSort, &mut Transform), With<Sheep>>) {
-    for (sort, mut tf) in &mut q {
-        tf.translation.z = sort.base_z - tf.translation.y * Y_SORT_SCALE;
+/// Клетка «под кроной» (второй слот по высоте): овца остаётся видимой поверх дерева по Z,
+/// но с пониженной альфой — читается, что крона её перекрывает.
+/// Z из `game_types::YSort` пересчитывается здесь каждый кадр (овцы исключены из общего `sync_y_sort`).
+pub fn sheep_canopy_occlusion_visuals(
+    canopy: Res<SheepTreeCanopyCells>,
+    mut q: Query<(&SheepGridCell, &YSort, &mut Transform, &mut Sprite), With<Sheep>>,
+) {
+    const UNDER_CANOPY_ALPHA: f32 = 0.58;
+    /// Чуть вперёд по Z относительно чистого y-sort, чтобы спрайт не прятался за непрозрачной текстурой кроны.
+    const Z_DRAW_IN_FRONT_OF_CANOPY: f32 = 0.014;
+
+    for (cell, ysort, mut tf, mut sprite) in &mut q {
+        if canopy.0.contains(&cell.0) {
+            sprite.color = Color::srgba(1.0, 1.0, 1.0, UNDER_CANOPY_ALPHA);
+            apply_y_sort_from_translation(ysort, &mut tf);
+            tf.translation.z += Z_DRAW_IN_FRONT_OF_CANOPY;
+        } else {
+            sprite.color = Color::WHITE;
+            apply_y_sort_from_translation(ysort, &mut tf);
+        }
     }
 }
 

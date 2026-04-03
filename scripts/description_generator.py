@@ -58,7 +58,6 @@ class NpcKind(Enum):
     Archer = "archer"
     Lancer = "lancer"
     Monk = "monk"
-    Pawn = "pawn"
     Goblin = "goblin"
     Warrior = "warrior"
     Barrel = "barrel"
@@ -109,12 +108,8 @@ FACTION_DESCRIPTIONS = {
 # NPC unit descriptions
 NPC_DESCRIPTIONS = {
     NpcKind.Settler: {
-        "en": "A hardworking settler. Excellent at gathering resources and maintaining buildings.",
-        "ru": "Трудолюбивый поселенец. Отличен в сборе ресурсов и обслуживании зданий.",
-    },
-    NpcKind.Pawn: {
-        "en": "A versatile worker with tools. Can gather, build, and perform basic tasks.",
-        "ru": "Универсальный рабочий с инструментами. Может собирать, строить и выполнять базовые работы.",
+        "en": "A versatile settler worker with tools. Gathers resources, builds, and maintains the settlement.",
+        "ru": "Универсальный поселенец-рабочий с инструментами. Собирает ресурсы, строит и обслуживает поселение.",
     },
     NpcKind.Archer: {
         "en": "A trained ranged combatant. Deals damage from a distance with arrows.",
@@ -152,8 +147,7 @@ NPC_DESCRIPTIONS = {
 
 # NPC strengths and weaknesses
 NPC_COMBAT_PROFILE = {
-    NpcKind.Settler: {"role": "Worker", "strength": "Efficiency", "weakness": "No combat ability"},
-    NpcKind.Pawn: {"role": "Worker", "strength": "Versatility", "weakness": "Weak in combat"},
+    NpcKind.Settler: {"role": "Worker", "strength": "Versatility", "weakness": "Weak in combat"},
     NpcKind.Archer: {"role": "Ranged", "strength": "Distance advantage", "weakness": "Low armor"},
     NpcKind.Lancer: {"role": "Melee", "strength": "Balanced", "weakness": "No special ability"},
     NpcKind.Monk: {"role": "Support", "strength": "Healing", "weakness": "Low damage"},
@@ -659,8 +653,7 @@ def generate_npc_role(kind: NpcKind) -> str:
 def generate_npc_strategy(kind: NpcKind) -> str:
     """Generate strategic use description for an NPC."""
     strategies = {
-        NpcKind.Settler: "Assign to resource gathering. Keep near stockpile for efficient delivery.",
-        NpcKind.Pawn: "Versatile worker. Use for gathering, building, and light tasks.",
+        NpcKind.Settler: "Versatile settler. Use for gathering, building, and light tasks; keep near stockpile when hauling.",
         NpcKind.Archer: "Position on elevated terrain or behind allies. Maintain distance from melee.",
         NpcKind.Lancer: "Frontline fighter. Good all-rounder for mixed combat situations.",
         NpcKind.Monk: "Support role. Keep behind the front line but within range of allies.",

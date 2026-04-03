@@ -1,29 +1,15 @@
-use bevy::{prelude::*, text::LineHeight, ui::FocusPolicy};
-use strum::IntoEnumIterator;
-
+use bevy::{
+    prelude::*,
+    text::LineHeight,
+    ui::FocusPolicy,
+    ui::auto_directional_navigation::AutoDirectionalNavigation,
+};
 use crate::buildings::BuildingAssets;
-use crate::npcs::NpcKind;
-
 use super::*;
-use super::helpers::spawn_labeled_ribbon_row;
+use super::helpers::{spawn_labeled_ribbon_row, RibbonLabelStyle};
 use super::context_menu::build_npc_context_menu;
 use super::tooltip::Tooltip;
 use super::resources_setup::{ResourcesBarOptions, build_resources_bar};
-
-fn ui_kit_npc_kind_button_label(kind: NpcKind) -> &'static str {
-    match kind {
-        NpcKind::Settler => "Settler",
-        NpcKind::Archer => "Archer",
-        NpcKind::Lancer => "Lancer",
-        NpcKind::Monk => "Monk",
-        NpcKind::Pawn => "Pawn",
-        NpcKind::Goblin => "Goblin",
-        NpcKind::Warrior => "Warrior",
-        NpcKind::Barrel => "Barrel",
-        NpcKind::Tnt => "TNT",
-        NpcKind::Torch => "Torch",
-    }
-}
 
 pub fn setup_hud(
     mut commands: Commands,
@@ -64,7 +50,10 @@ pub fn setup_hud(
         gold_icon,
         gold_highlight,
         gold_highlight_layout,
-        ResourcesBarOptions::default(),
+        ResourcesBarOptions {
+            show_dev_mode_row: true,
+            ..Default::default()
+        },
     );
     build_actor_panel(&mut commands, &ui_assets, ActorPanelOptions::default());
     build_npc_context_menu(&mut commands, &ui_assets);
@@ -122,8 +111,11 @@ fn build_trade_modal(commands: &mut Commands, ui_assets: &UiAssets) {
                 "TradeModalRibbon",
                 HUD_RIBBON_HEIGHT,
                 4.0,
-                UiRect::ZERO,
+                hud_ribbon_label_padding(),
                 16.0,
+                false,
+                RibbonLabelStyle::default(),
+                None,
             );
             modal.spawn((
                 TradeModalTitle,
@@ -244,6 +236,7 @@ fn build_trade_modal(commands: &mut Commands, ui_assets: &UiAssets) {
                             TradeConfirmButton,
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             HudTinySwordsBlueButton,
                             ImageNode::new(ui_assets.ui_button_blue_pressed.clone()).with_mode(
@@ -276,6 +269,7 @@ fn build_trade_modal(commands: &mut Commands, ui_assets: &UiAssets) {
                             TradeCancelButton,
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             HudTinySwordsBlueButton,
                             ImageNode::new(ui_assets.ui_button_blue_pressed.clone()).with_mode(
@@ -345,6 +339,7 @@ fn spawn_trade_slot(
             TradeSlotButton { side, area, index },
             UiPointerBlocker,
             Button,
+            AutoDirectionalNavigation::default(),
             Interaction::default(),
             Node {
                 width: Val::Percent(31.8),
@@ -431,16 +426,16 @@ pub fn build_actor_panel(
                 "ActorPanelRibbon",
                 HUD_RIBBON_HEIGHT,
                 4.0,
-                UiRect::new(
-                    Val::Px(HUD_RIBBON_TEXT_INSET_LEFT),
-                    Val::Px(12.0),
-                    Val::Px(6.0),
-                    Val::Px(6.0),
-                ),
+                hud_ribbon_label_padding(),
                 16.0,
+                true,
+                RibbonLabelStyle::default(),
+                Some(2),
             );
             panel.spawn((
                 ActorPanelTitle,
+                ZIndex(2),
+                IgnoreScroll(BVec2::new(false, true)),
                 Text::new("Actor"),
                 TextFont {
                     font: ui_assets.font.clone(),
@@ -456,77 +451,14 @@ pub fn build_actor_panel(
                 },
             ));
 
-            if options.ui_kit_test {
-                panel.spawn((
-                    Text::new("Тип персонажа"),
-                    TextFont {
-                        font: ui_assets.font.clone(),
-                        font_size: 13.0,
-                        ..default()
-                    },
-                    TextColor(HUD_TEXT_PARCHMENT_MUTED),
-                    Node {
-                        width: Val::Percent(100.0),
-                        margin: UiRect::bottom(Val::Px(4.0)),
-                        ..default()
-                    },
-                ));
-                panel
-                    .spawn((
-                        Name::new("UiKitNpcKindRow"),
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            flex_wrap: FlexWrap::Wrap,
-                            column_gap: Val::Px(6.0),
-                            row_gap: Val::Px(6.0),
-                            margin: UiRect::bottom(Val::Px(8.0)),
-                            ..default()
-                        },
-                    ))
-                    .with_children(|row| {
-                        for kind in NpcKind::iter() {
-                            row.spawn((
-                                Name::new(format!("UiKitKind{:?}", kind)),
-                                UiKitNpcKindButton(kind),
-                                UiPointerBlocker,
-                                Button,
-                                Interaction::default(),
-                                HudTinySwordsBlueButton,
-                                ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                                    .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-                                Node {
-                                    min_width: Val::Px(72.0),
-                                    min_height: Val::Px(36.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    padding: UiRect::horizontal(Val::Px(6.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                            ))
-                            .with_children(|b| {
-                                b.spawn((
-                                    UiKitNpcKindButtonLabel(kind),
-                                    Text::new(ui_kit_npc_kind_button_label(kind)),
-                                    TextFont {
-                                        font: ui_assets.font.clone(),
-                                        font_size: 13.0,
-                                        ..default()
-                                    },
-                                    TextColor(Color::srgb(0.55, 0.52, 0.48)),
-                                ));
-                            });
-                        }
-                    });
-            }
-
             panel
                 .spawn((
                     UiPointerBlocker,
                     Interaction::default(),
                     FocusPolicy::Block,
                     HudHorizontalScrollArea,
+                    ZIndex(2),
+                    IgnoreScroll(BVec2::new(false, true)),
                     Node {
                         width: Val::Percent(100.0),
                         min_height: Val::Px(HUD_UI_BUTTON_MIN_HEIGHT),
@@ -556,6 +488,7 @@ pub fn build_actor_panel(
                             Tooltip::new(tooltip),
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
                                 .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
@@ -587,6 +520,7 @@ pub fn build_actor_panel(
             panel
                 .spawn((
                     ActorOverviewRoot,
+                    ZIndex(0),
                     Node {
                         width: Val::Percent(100.0),
                         flex_direction: FlexDirection::Column,
@@ -636,6 +570,7 @@ pub fn build_actor_panel(
                                             Tooltip::new("Переместить камеру к персонажу и приблизить вид"),
                                             UiPointerBlocker,
                                             Button,
+                                            AutoDirectionalNavigation::default(),
                                             Interaction::default(),
                                             Visibility::Hidden,
                                             HudTinySwordsBlueButton,
@@ -695,6 +630,7 @@ pub fn build_actor_panel(
                             ActorDialogueButton,
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             Visibility::Hidden,
                             HudTinySwordsBlueButton,
@@ -766,6 +702,7 @@ pub fn build_actor_panel(
                                     ActorInventorySlotButton(slot),
                                     UiPointerBlocker,
                                     Button,
+                                    AutoDirectionalNavigation::default(),
                                     Interaction::default(),
                                     Node {
                                         width: Val::Percent(31.8),
@@ -861,6 +798,7 @@ pub fn build_actor_panel(
                                 ActorRelationRow(row),
                                 UiPointerBlocker,
                                 Button,
+                                AutoDirectionalNavigation::default(),
                                 Interaction::default(),
                                 Visibility::Hidden,
                                 Node {
@@ -931,6 +869,7 @@ pub fn build_actor_panel(
                                             ActorScheduleHourButton(hour),
                                             UiPointerBlocker,
                                             Button,
+                                            AutoDirectionalNavigation::default(),
                                             Interaction::default(),
                                             Node {
                                                 min_width: Val::Px(48.0),
@@ -1048,6 +987,7 @@ fn build_faction_panel(
             panel
                 .spawn((
                     Name::new("FactionPanelRibbon"),
+                    IgnoreScroll(BVec2::new(false, true)),
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(HUD_RESOURCES_RIBBON_HEIGHT + 20.0),
@@ -1083,13 +1023,14 @@ fn build_faction_panel(
                             justify_content: JustifyContent::FlexStart,
                             align_items: AlignItems::Center,
                             position_type: PositionType::Relative,
-                            padding: UiRect::left(Val::Px(30.0)),
+                            padding: hud_ribbon_label_padding(),
                             ..default()
                         },
                     ));
                 });
             panel.spawn((
                 FactionTitleText,
+                IgnoreScroll(BVec2::new(false, true)),
                 Text::new("Faction"),
                 TextFont {
                     font: ui_assets.font.clone(),
@@ -1131,6 +1072,7 @@ fn build_faction_panel(
                     Interaction::default(),
                     FocusPolicy::Block,
                     HudHorizontalScrollArea,
+                    IgnoreScroll(BVec2::new(false, true)),
                     Node {
                         width: Val::Percent(100.0),
                         min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
@@ -1151,6 +1093,7 @@ fn build_faction_panel(
                             FactionTabButton(tab),
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             ImageNode::new(ui_assets.ui_button_blue_pressed.clone()).with_mode(
                                 NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone()),
@@ -1270,6 +1213,7 @@ fn build_faction_panel(
                                     FactionConstructionButton(kind),
                                     UiPointerBlocker,
                                     Button,
+                                    AutoDirectionalNavigation::default(),
                                     Interaction::default(),
                                     Node {
                                         width: Val::Px(CONSTRUCTION_TILE_WIDTH),
@@ -1351,6 +1295,7 @@ fn build_faction_panel(
                             FactionMemberRow(row),
                             UiPointerBlocker,
                             Button,
+                            AutoDirectionalNavigation::default(),
                             Interaction::default(),
                             Visibility::Hidden,
                             Node {
@@ -1406,6 +1351,7 @@ fn build_faction_panel(
                                             FactionScheduleHourButton(hour),
                                             UiPointerBlocker,
                                             Button,
+                                            AutoDirectionalNavigation::default(),
                                             Interaction::default(),
                                             Node {
                                                 min_width: Val::Px(52.0),

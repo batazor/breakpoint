@@ -10,7 +10,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use game_types::{GameBalance, Hp, Relations};
 use serde::{Deserialize, Serialize};
-use sheep::MoverOccupancy;
+use sheep::{MoverOccupancy, SheepTreeCanopyCells};
 
 use crate::buildings::{
     Building, BuildingFootprint, BuildingKind, BuildingLevel, HouseVariant,
@@ -26,20 +26,23 @@ use crate::gold::{
 };
 use crate::hud::LocalPlayerId;
 use crate::inventory::{EquippedTool, Inventory, ItemKind, ItemStack, WorldItem, spawn_world_item};
-use crate::map::{GRID_CELLS, MapRootEntity, PendingTilemapOverride, TileMap, world_pos_to_cell};
+use crate::map::{
+    GRID_CELLS, MapRootEntity, PendingTilemapOverride, TileMap, world_pos_to_cell,
+    world_pos_to_cell_dims,
+};
 use crate::map_procgen::MapGenConfig;
 use crate::match_setup::MatchSetup;
 use crate::npcs::{MapCell, Npc, NpcAssets, NpcBuildPower, NpcKind, NpcRole, NpcSkills, spawn_npc};
-use crate::quests::QuestJournal;
+use crate::quests::{CatPetStatus, QuestJournal};
 use crate::resources::{
     Faction, FactionDiplomacy, FactionKind, FactionPower, Player, PlayerId, Stockpile,
 };
 use crate::rocks::{Rock, RockVariant, spawn_saved_rock};
 use crate::start_menu::StartMenuState;
 use crate::time_of_day::{GameClock, GameSpeedPreset};
-use crate::trees::{Tree, TreeVariant, spawn_saved_tree};
+use crate::trees::{register_tree_canopy_cell, Tree, TreeVariant, spawn_saved_tree};
 
-pub const SAVE_VERSION: u32 = 3;
+pub const SAVE_VERSION: u32 = 4;
 pub const SAVE_FILE_NAME: &str = "breakpoint_skirmish.ron";
 
 #[derive(Resource, Default, Clone)]
@@ -134,6 +137,8 @@ pub struct SavedGlobalState {
     pub open_diplomacy_on_start: bool,
     pub match_setup: MatchSetup,
     pub quest_journal: QuestJournal,
+    #[serde(default)]
+    pub cat_pet_status: CatPetStatus,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -312,7 +317,13 @@ fn validate_save(save: &SaveGameV2) -> Result<(), String> {
         tilemap: &TileMap,
         label: &str,
     ) -> Result<(), String> {
-        if world_pos_to_cell(Vec2::new(translation[0], translation[1])).is_none() {
+        if world_pos_to_cell_dims(
+            Vec2::new(translation[0], translation[1]),
+            tilemap.width,
+            tilemap.height,
+        )
+        .is_none()
+        {
             return Err(format!(
                 "{label} at [{}, {}, {}] lies outside tilemap",
                 translation[0], translation[1], translation[2]
@@ -453,6 +464,7 @@ fn capture_globals(
     menu: &StartMenuState,
     match_setup: &MatchSetup,
     quest_journal: &QuestJournal,
+    cat_pet_status: &CatPetStatus,
 ) -> SavedGlobalState {
     SavedGlobalState {
         map_gen: map_gen.clone(),
@@ -463,6 +475,7 @@ fn capture_globals(
         open_diplomacy_on_start: menu.open_diplomacy_on_start,
         match_setup: match_setup.clone(),
         quest_journal: quest_journal.clone(),
+        cat_pet_status: cat_pet_status.clone(),
     }
 }
 
@@ -497,6 +510,7 @@ fn capture_players(
 
 fn capture_world(
     tilemap: &TileMap,
+    grid: &crate::map::MapGridDimensions,
     buildings: &Query<
         (
             Entity,
@@ -694,7 +708,7 @@ fn capture_world(
     let cats = cats
         .iter()
         .filter_map(|(tf, hp)| {
-            world_pos_to_cell(tf.translation.truncate()).map(|cell| SavedCatSnapshot {
+            world_pos_to_cell(tf.translation.truncate(), grid).map(|cell| SavedCatSnapshot {
                 cell: [cell.x, cell.y],
                 hp_current: hp.current,
             })
@@ -728,11 +742,11 @@ fn capture_world(
 }
 
 fn spawn_index_for_saved_npc(kind: NpcKind, role: NpcRole, fallback: usize) -> usize {
-    if kind != NpcKind::Pawn {
+    if kind != NpcKind::Settler {
         return fallback;
     }
     match role {
-        NpcRole::Pawn => 0,
+        NpcRole::Settler => 0,
         NpcRole::Miner => 1,
         NpcRole::Soldier => 2,
         NpcRole::Noble => 3,
@@ -745,6 +759,7 @@ fn spawn_index_for_saved_npc(kind: NpcKind, role: NpcRole, fallback: usize) -> u
 
 pub(crate) fn capture_save_snapshot(
     tilemap: &TileMap,
+    grid: &crate::map::MapGridDimensions,
     map_gen: &MapGenConfig,
     clock: &GameClock,
     game_speed: &GameSpeedPreset,
@@ -752,6 +767,7 @@ pub(crate) fn capture_save_snapshot(
     menu: &StartMenuState,
     match_setup: &MatchSetup,
     quest_journal: &QuestJournal,
+    cat_pet_status: &CatPetStatus,
     players: &Query<
         (
             &PlayerId,
@@ -809,10 +825,12 @@ pub(crate) fn capture_save_snapshot(
             menu,
             match_setup,
             quest_journal,
+            cat_pet_status,
         ),
         players: capture_players(players),
         world: capture_world(
             tilemap,
+            grid,
             buildings,
             house_variants,
             npcs,
@@ -834,6 +852,7 @@ pub(crate) fn capture_save_snapshot(
 pub fn save_game_hotkey(
     keys: Res<ButtonInput<KeyCode>>,
     tilemap: Res<TileMap>,
+    grid: Res<crate::map::MapGridDimensions>,
     map_gen: Res<MapGenConfig>,
     clock: Res<GameClock>,
     game_speed: Res<GameSpeedPreset>,
@@ -841,6 +860,7 @@ pub fn save_game_hotkey(
     menu: Res<StartMenuState>,
     match_setup: Res<MatchSetup>,
     quest_journal: Res<QuestJournal>,
+    cat_pet_status: Res<CatPetStatus>,
     queries: SaveCaptureQueries,
 ) {
     if !keys.just_pressed(KeyCode::F5) {
@@ -848,6 +868,7 @@ pub fn save_game_hotkey(
     }
     let save = capture_save_snapshot(
         &tilemap,
+        &grid,
         &map_gen,
         &clock,
         &game_speed,
@@ -855,6 +876,7 @@ pub fn save_game_hotkey(
         &menu,
         &match_setup,
         &quest_journal,
+        &cat_pet_status,
         &queries.players,
         &queries.buildings,
         &queries.house_variants,
@@ -882,7 +904,9 @@ pub fn sync_tilemap_override_from_pending_payload(
     payload: Res<PendingSavePayload>,
     mut over: ResMut<PendingTilemapOverride>,
 ) {
-    over.0 = payload.0.as_ref().map(|save| save.world.tilemap.clone());
+    if let Some(save) = payload.0.as_ref() {
+        over.0 = Some(save.world.tilemap.clone());
+    }
 }
 
 pub fn apply_pending_save_globals(
@@ -893,6 +917,7 @@ pub fn apply_pending_save_globals(
     mut local: ResMut<LocalPlayerId>,
     mut menu: ResMut<StartMenuState>,
     mut quest_journal: ResMut<QuestJournal>,
+    mut cat_pet_status: ResMut<CatPetStatus>,
     mut commands: Commands,
 ) {
     let Some(save) = payload.0.as_ref() else {
@@ -905,6 +930,7 @@ pub fn apply_pending_save_globals(
     menu.selected_player = PlayerId(save.globals.selected_player_id);
     menu.open_diplomacy_on_start = save.globals.open_diplomacy_on_start;
     *quest_journal = save.globals.quest_journal.clone();
+    *cat_pet_status = save.globals.cat_pet_status.clone();
     commands.insert_resource(save.globals.match_setup.clone());
 }
 
@@ -947,6 +973,7 @@ pub fn spawn_world_from_save(
     payload: Res<PendingSavePayload>,
     mut occupancy: ResMut<MoverOccupancy>,
     map_root: Res<MapRootEntity>,
+    grid: Res<crate::map::MapGridDimensions>,
     balance: Res<GameBalance>,
     npc_assets: Res<NpcAssets>,
     mut relations_q: Query<&mut Relations>,
@@ -994,6 +1021,7 @@ pub fn spawn_world_from_save(
             cell,
             spawn_index_for_saved_npc(n.kind, n.role, idx),
             PlayerId(n.owner),
+            &grid,
         );
         spawned_entities.push(e);
 
@@ -1054,6 +1082,8 @@ pub fn restore_saved_world_populate_phase(
     mut commands: Commands,
     map_root: Res<MapRootEntity>,
     balance: Res<GameBalance>,
+    grid: Res<crate::map::MapGridDimensions>,
+    mut sheep_canopy: ResMut<SheepTreeCanopyCells>,
 ) {
     let Some(save) = payload.0.as_ref() else {
         return;
@@ -1093,11 +1123,14 @@ pub fn restore_saved_world_populate_phase(
         );
     }
 
+    sheep_canopy.0.clear();
     for tree in &save.world.trees {
+        let cell = IVec2::new(tree.cell[0], tree.cell[1]);
+        register_tree_canopy_cell(&mut sheep_canopy.0, cell, &grid);
         spawn_saved_tree(
             &mut commands,
             map_root.0,
-            IVec2::new(tree.cell[0], tree.cell[1]),
+            cell,
             tree.variant,
             tree.frame,
             tree.anim_step,
@@ -1137,6 +1170,7 @@ pub fn restore_saved_world_populate_phase(
             IVec2::new(duck.cell[0], duck.cell[1]),
             duck.food_left,
             duck.hp_current,
+            &grid,
         );
     }
 }
@@ -1145,6 +1179,7 @@ pub fn restore_saved_world_finalize_phase(
     payload: Res<PendingSavePayload>,
     mut commands: Commands,
     map_root: Res<MapRootEntity>,
+    grid: Res<crate::map::MapGridDimensions>,
     cat_assets: Option<Res<CatAssets>>,
     buildings: Query<(Entity, &Building, &BuildingFootprint), With<Building>>,
 ) {
@@ -1182,6 +1217,7 @@ pub fn restore_saved_world_finalize_phase(
                 map_root.0,
                 &cat_assets,
                 IVec2::new(cat.cell[0], cat.cell[1]),
+                &grid,
             );
             commands
                 .entity(entity)
@@ -1230,10 +1266,11 @@ mod tests {
                         faction_name: "Iron Banner".to_string(),
                         kind: FactionKind::Human,
                         building_summary: vec![],
-                        unit_summary: vec!["Pawn".to_string()],
+                        unit_summary: vec!["Settler".to_string()],
                     }],
                 },
                 quest_journal: QuestJournal::default(),
+                cat_pet_status: CatPetStatus::default(),
             },
             players: vec![SavedPlayerSnapshot {
                 player_id: 0,
@@ -1262,7 +1299,7 @@ mod tests {
                 }],
                 npcs: vec![SavedNpcSnapshot {
                     owner: 0,
-                    kind: NpcKind::Pawn,
+                    kind: NpcKind::Settler,
                     role: NpcRole::Builder,
                     cell: [12, 14],
                     hp_current: 45,
@@ -1370,7 +1407,7 @@ mod tests {
         assert_eq!(loaded.players.len(), 1);
         assert_eq!(loaded.players[0].stockpile.gold, 4);
         assert_eq!(loaded.world.npcs.len(), 1);
-        assert_eq!(loaded.world.npcs[0].kind, NpcKind::Pawn);
+        assert_eq!(loaded.world.npcs[0].kind, NpcKind::Settler);
         assert_eq!(loaded.world.npcs[0].role, NpcRole::Builder);
         assert_eq!(
             loaded.world.npcs[0].inventory.equipped,
@@ -1393,7 +1430,7 @@ mod tests {
             let loaded = load_save_from_path(&path).expect("save load should succeed");
             assert_eq!(loaded.world.buildings.len(), 1);
             assert_eq!(loaded.world.world_items[0].amount, 5);
-            assert_eq!(loaded.world.npcs[0].kind, NpcKind::Pawn);
+            assert_eq!(loaded.world.npcs[0].kind, NpcKind::Settler);
             assert_eq!(loaded.world.npcs[0].role, NpcRole::Builder);
         }
 

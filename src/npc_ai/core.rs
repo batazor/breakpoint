@@ -5,6 +5,7 @@ use big_brain_derive::ScorerBuilder;
 use crate::{
     animals::Animal,
     buildings::Building,
+    map::MapGridDimensions,
     inventory::{Inventory, ItemKind},
     npc_balance::{
         HUNGER_SEEK_THRESHOLD, MOOD_BREAK_THRESHOLD, MOOD_SOCIAL_THRESHOLD,
@@ -37,6 +38,7 @@ pub struct NpcBreakNeedScorer;
 pub struct NpcIdleNeedScorer;
 
 pub(super) fn npc_rest_need_scorer_system(
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     workers: Query<
@@ -84,6 +86,7 @@ pub(super) fn npc_rest_need_scorer_system(
             &hostile_buildings,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let rest_critical_threshold = tuned_threshold(need_tuning, REST_CRITICAL_THRESHOLD);
         let rest_low_threshold = tuned_threshold(need_tuning, REST_LOW_THRESHOLD);
@@ -145,6 +148,7 @@ pub(super) fn npc_food_need_scorer_system(
 
 pub(super) fn npc_break_need_scorer_system(
     clock: Res<GameClock>,
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     workers: Query<
@@ -200,6 +204,7 @@ pub(super) fn npc_break_need_scorer_system(
             &hostile_buildings,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         let scheduled_free = matches!(schedule.activity_at(current_hour), ScheduleActivity::Free);
         let mood_break_threshold = tuned_threshold(need_tuning, MOOD_BREAK_THRESHOLD);
@@ -220,6 +225,7 @@ pub(super) fn npc_break_need_scorer_system(
 }
 
 pub(super) fn npc_idle_need_scorer_system(
+    map_grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     workers: Query<(Entity, &NpcKind, &MapCell, &Relations, &PlayerId), With<Npc>>,
@@ -251,6 +257,7 @@ pub(super) fn npc_idle_need_scorer_system(
             &hostile_buildings,
             &faction_diplomacy,
             &faction_power,
+            &map_grid,
         );
         score.set(
             if (matches!(kind, NpcKind::Goblin) || uses_civilian_needs_profile(*kind))

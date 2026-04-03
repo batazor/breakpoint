@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), allow(dead_code))]
+
 use crate::buildings::BuildingKind;
 
 /// Generates programmatic descriptions for buildings

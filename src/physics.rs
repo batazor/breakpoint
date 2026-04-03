@@ -4,7 +4,9 @@ use avian2d::{math::Dir, prelude::*};
 use bevy::prelude::*;
 
 use crate::animals::Animal;
-use crate::buildings::Building;
+use crate::buildings::{
+    Building, BuildingFootprint, ConstructionSite, DestroyedBuilding,
+};
 use crate::map::CELL_SIZE;
 use crate::npcs::Npc;
 
@@ -13,9 +15,29 @@ pub const COMBAT_GRAVITY: Vec2 = Vec2::new(0.0, -3200.0);
 
 const HITBOX_RADIUS: f32 = CELL_SIZE.x * 0.45;
 
+/// Слой статических препятствий (здания, стройплощадки) для move-and-slide NPC.
+pub(crate) const GAME_LAYER_WORLD_BLOCK: LayerMask = LayerMask(1 << 1);
+/// Твёрдый коллайдер персонажа: взаимодействует только с [`GAME_LAYER_WORLD_BLOCK`], не с другими NPC.
+pub(crate) const GAME_LAYER_CHARACTER_SOLID: LayerMask = LayerMask(1 << 2);
+
 /// Маркер кинематического триггера попадания (NPC, здание, животное).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct CombatHitbox;
+
+/// Дочерний не-sensor коллайдер для скольжения по статике (родитель — NPC с `RigidBody`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcMovementSlideCollider;
+
+/// Ссылка на дочерний коллайдер [`NpcMovementSlideCollider`].
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NpcMovementSlideChild(pub Entity);
+
+/// Маркер: на здание/стройплощадку уже добавлен статический блок для NPC.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct BuildingPhysicsBlock;
+
+#[derive(Component, Clone, Copy, Debug)]
+struct MapStaticBlock;
 
 pub fn combat_hitbox_bundle() -> impl Bundle {
     (
@@ -24,6 +46,15 @@ pub fn combat_hitbox_bundle() -> impl Bundle {
         Collider::circle(HITBOX_RADIUS),
         Sensor,
         CollisionEventsEnabled,
+    )
+}
+
+fn npc_movement_slide_bundle() -> impl Bundle {
+    (
+        NpcMovementSlideCollider,
+        Collider::circle(HITBOX_RADIUS),
+        CollisionLayers::new(GAME_LAYER_CHARACTER_SOLID, GAME_LAYER_WORLD_BLOCK),
+        Transform::default(),
     )
 }
 
@@ -36,12 +67,44 @@ pub fn attach_combat_hitboxes(
 ) {
     for e in &npcs {
         commands.entity(e).insert(combat_hitbox_bundle());
+        let child = commands.spawn(npc_movement_slide_bundle()).id();
+        commands.entity(e).add_child(child);
+        commands.entity(e).insert(NpcMovementSlideChild(child));
     }
     for e in &buildings {
         commands.entity(e).insert(combat_hitbox_bundle());
     }
     for e in &animals {
         commands.entity(e).insert(combat_hitbox_bundle());
+    }
+}
+
+/// Прямоугольные статические коллайдеры по отпечатку зданий и стройплощадок (для скольжения NPC).
+pub fn sync_building_block_colliders(
+    mut commands: Commands,
+    q: Query<
+        (Entity, &BuildingFootprint),
+        (
+            Or<(With<Building>, With<ConstructionSite>)>,
+            With<Transform>,
+            Without<BuildingPhysicsBlock>,
+            Without<DestroyedBuilding>,
+        ),
+    >,
+) {
+    for (entity, footprint) in &q {
+        let size = footprint.size.as_vec2() * CELL_SIZE;
+        let child = commands
+            .spawn((
+                MapStaticBlock,
+                RigidBody::Static,
+                Collider::rectangle(size.x, size.y),
+                CollisionLayers::new(GAME_LAYER_WORLD_BLOCK, GAME_LAYER_CHARACTER_SOLID),
+                Transform::default(),
+            ))
+            .id();
+        commands.entity(entity).add_child(child);
+        commands.entity(entity).insert(BuildingPhysicsBlock);
     }
 }
 

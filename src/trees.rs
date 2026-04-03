@@ -3,11 +3,14 @@
 use bevy::prelude::*;
 use game_types::GameBalance;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
-use sheep::MoverOccupancy;
+use sheep::{MoverOccupancy, SheepTreeCanopyCells};
 
 use crate::{
     gatherables::{WoodSource, WoodSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileMap, WorldSeedCandidates, YSort, cell_center_local},
+    map::{
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileMap, WorldSeedCandidates, YSort,
+        cell_center_local,
+    },
     map_procgen::MapGenConfig,
     save_game::PlayingFromSave,
 };
@@ -25,6 +28,22 @@ const STUMP_WORLD_WIDTH: f32 = CELL_SIZE.x * 1.2;
 const TREE_ANIM_SEQUENCE: [usize; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1];
 const TREE_ANIM_FPS_MIN: f32 = 3.5;
 const TREE_ANIM_FPS_MAX: f32 = 5.0;
+
+/// Клетка сразу «сзади» дерева по +Y сетки: там же рисуется крона; овцы там получают полупрозрачность (см. `sheep::sheep_canopy_occlusion_visuals`).
+pub fn register_tree_canopy_cell(
+    canopy: &mut std::collections::HashSet<IVec2>,
+    tree_cell: IVec2,
+    grid: &MapGridDimensions,
+) {
+    let c = tree_cell + IVec2::new(0, 1);
+    if c.x >= 0
+        && c.y >= 0
+        && c.x < grid.width as i32
+        && c.y < grid.height as i32
+    {
+        canopy.insert(c);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum TreeVariant {
@@ -135,6 +154,8 @@ pub fn setup_trees(
     balance: Res<GameBalance>,
     mover_occupancy: Res<MoverOccupancy>,
     from_save: Res<PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
+    mut sheep_canopy: ResMut<SheepTreeCanopyCells>,
 ) {
     let assets = TreeAssets {
         tree_images: [
@@ -188,8 +209,12 @@ pub fn setup_trees(
     let selected_cells: Vec<IVec2> = candidates.into_iter().take(tree_count).collect();
     commands.insert_resource(TreeCells(selected_cells.clone()));
 
+    sheep_canopy.0.clear();
+    for &cell in &selected_cells {
+        register_tree_canopy_cell(&mut sheep_canopy.0, cell, &grid);
+    }
     for cell in selected_cells {
-        spawn_tree(&mut commands, map_root.0, &balance, &mut rng, cell);
+        spawn_tree(&mut commands, map_root.0, &balance, &mut rng, cell, &grid);
     }
 }
 
@@ -233,6 +258,7 @@ fn spawn_tree(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let variant = match rng.random_range(0..4) {
         0 => TreeVariant::Tree1,
@@ -242,7 +268,7 @@ fn spawn_tree(
     };
     let frame = rng.random_range(0..8);
     let wood_left = rng.random_range(balance.tree.wood_min..=balance.tree.wood_max);
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + Vec2::new(0.0, CELL_SIZE.y * 0.45)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.12..=CELL_SIZE.x * 0.12),

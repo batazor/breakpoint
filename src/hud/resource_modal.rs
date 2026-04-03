@@ -38,30 +38,29 @@ pub fn open_resource_edit_modal(
     }
 }
 
-pub fn consume_dev_open_resource_edit(
-    mut reader: MessageReader<DevOpenResourceEdit>,
+pub fn observe_dev_open_resource_edit(
+    trigger: On<DevOpenResourceEdit>,
     dev_mode: Res<DeveloperMode>,
     local: Res<LocalPlayerId>,
     stock: Query<(&PlayerId, &Stockpile)>,
     mut modal: ResMut<ResourceEditModalState>,
 ) {
-    for DevOpenResourceEdit(kind) in reader.read() {
-        if !dev_mode.0 {
-            continue;
-        }
-        let Some((_, stockpile)) = stock.iter().find(|(id, _)| id.0 == local.0) else {
-            continue;
-        };
-        let current = match kind {
-            HudResourceKind::Food => stockpile.food,
-            HudResourceKind::Wood => stockpile.wood,
-            HudResourceKind::Stone => stockpile.stone,
-            HudResourceKind::Gold => stockpile.gold,
-        };
-        modal.open = true;
-        modal.target = Some(ModalEditTarget::Resource(kind));
-        modal.draft = current.to_string();
+    let kind = trigger.event().0;
+    if !dev_mode.0 {
+        return;
     }
+    let Some((_, stockpile)) = stock.iter().find(|(id, _)| id.0 == local.0) else {
+        return;
+    };
+    let current = match kind {
+        HudResourceKind::Food => stockpile.food,
+        HudResourceKind::Wood => stockpile.wood,
+        HudResourceKind::Stone => stockpile.stone,
+        HudResourceKind::Gold => stockpile.gold,
+    };
+    modal.open = true;
+    modal.target = Some(ModalEditTarget::Resource(kind));
+    modal.draft = current.to_string();
 }
 
 pub fn handle_game_speed_buttons(

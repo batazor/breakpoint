@@ -11,7 +11,8 @@ use crate::{
     inventory::EquippedTool,
     inventory::ItemKind,
     map::{
-        CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, YSort, cell_center_local,
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, YSort,
+        cell_center_local,
     },
     map_procgen::MapGenConfig,
     npcs::{Npc, NpcBuildPower, NpcKind, NpcMotion, NpcMotionGoal, Sleep},
@@ -219,6 +220,7 @@ pub fn setup_gold(
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
     from_save: Res<PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
 ) {
     let seed = map_gen.seed.unwrap_or(0xD3ADB33Fu64) ^ 0x601D_CAFEu64;
     let mut rng = StdRng::seed_from_u64(seed);
@@ -254,7 +256,7 @@ pub fn setup_gold(
     }
 
     for cell in &mine_cells {
-        spawn_gold_mine(&mut commands, map_root.0, &balance, &mut rng, *cell);
+        spawn_gold_mine(&mut commands, map_root.0, &balance, &mut rng, *cell, &grid);
     }
 
     let desired = ((candidates.len() as f32) * GOLD_DENSITY).round() as usize;
@@ -264,7 +266,7 @@ pub fn setup_gold(
         .filter(|(_, cell)| !mine_cells.contains(cell))
         .take(gold_count)
     {
-        spawn_gold(&mut commands, map_root.0, &balance, &mut rng, cell);
+        spawn_gold(&mut commands, map_root.0, &balance, &mut rng, cell, &grid);
     }
 }
 
@@ -274,6 +276,7 @@ fn spawn_gold(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let variant = match rng.random_range(0..4) {
         0 => GoldVariant::Gold1,
@@ -283,7 +286,7 @@ fn spawn_gold(
     };
     let gold_left = rng.random_range(balance.gold.amount_min..=balance.gold.amount_max);
     let frame = rng.random_range(0..GOLD_HIGHLIGHT_FRAMES);
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.12..=CELL_SIZE.x * 0.12),
             rng.random_range(-CELL_SIZE.y * 0.10..=CELL_SIZE.y * 0.08),
@@ -340,12 +343,13 @@ fn spawn_gold_mine(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let gold_left = rng.random_range(
         (balance.gold.amount_min * 4).max(balance.gold.amount_min)
             ..=(balance.gold.amount_max * 7).max(balance.gold.amount_min * 4),
     );
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.08..=CELL_SIZE.x * 0.08),
             rng.random_range(-CELL_SIZE.y * 0.04..=CELL_SIZE.y * 0.04),
@@ -491,7 +495,7 @@ pub fn restore_gold_mines(
         for (builder_tf, build_power_component, sleep, motion, kind, equipped) in &builders {
             if sleep.sleeping
                 || motion.is_some_and(|motion| motion.goal == NpcMotionGoal::Raid)
-                || !matches!(kind, NpcKind::Pawn | NpcKind::Goblin)
+                || !matches!(kind, NpcKind::Settler | NpcKind::Goblin)
                 || equipped.is_none_or(|tool| tool.kind != ItemKind::Hammer)
                 || builder_tf
                     .translation
@@ -543,6 +547,7 @@ pub fn select_gold_mine_on_click(
     mut selected_gold_mine: ResMut<SelectedGoldMine>,
     mut selected_actor: ResMut<SelectedActor>,
     mut selected_building: ResMut<SelectedBuilding>,
+    grid: Res<MapGridDimensions>,
     gold_mines: Query<(Entity, &Transform), With<GoldMine>>,
 ) {
     if !mouse_buttons.just_pressed(MouseButton::Left)
@@ -559,7 +564,9 @@ pub fn select_gold_mine_on_click(
 
     let hit = gold_mines
         .iter()
-        .find(|(_, tf)| crate::map::world_pos_to_cell(tf.translation.truncate()) == Some(cell))
+        .find(|(_, tf)| {
+            crate::map::world_pos_to_cell(tf.translation.truncate(), &grid) == Some(cell)
+        })
         .map(|(entity, _)| entity);
 
     selected_gold_mine.0 = hit;

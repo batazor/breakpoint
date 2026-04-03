@@ -83,7 +83,6 @@ fn node_for_kind(kind: NpcKind) -> &'static str {
         NpcKind::Archer => "NpcArcherIntro",
         NpcKind::Lancer => "NpcLancerIntro",
         NpcKind::Monk => "NpcMonkIntro",
-        NpcKind::Pawn => "NpcPawnIntro",
         NpcKind::Goblin => "NpcPawnIntro",
         NpcKind::Warrior => "NpcWarriorIntro",
         NpcKind::Barrel => "NpcBarrelIntro",

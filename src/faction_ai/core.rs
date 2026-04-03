@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::{
     buildings::{BuildingFootprint, BuildingKind, building_definition},
-    map::{CELL_SIZE, GRID_CELLS, TileKind, TileMap},
+    map::{CELL_SIZE, MapGridDimensions, TileKind, TileMap},
     resources::Stockpile,
 };
 
@@ -200,13 +200,20 @@ pub fn build_owner_build_context(
     owner_buildings: Vec<OwnedStructure>,
     all_buildings: Vec<OwnedStructure>,
     all_sites: Vec<BuildingFootprint>,
+    grid: &MapGridDimensions,
 ) -> OwnerBuildContext {
     let owner_centers = owner_buildings
         .iter()
-        .map(|structure| structure.footprint.center_world())
+        .map(|structure| structure.footprint.center_world(grid))
         .collect::<Vec<_>>();
     let core_center = if owner_centers.is_empty() {
-        Vec2::new((GRID_CELLS.x as f32) * 0.5, (GRID_CELLS.y as f32) * 0.5)
+        crate::map::cell_center_local(
+            IVec2::new(
+                (grid.width as i32 / 2).max(0),
+                (grid.height as i32 / 2).max(0),
+            ),
+            grid,
+        )
     } else {
         owner_centers
             .iter()
@@ -226,7 +233,7 @@ pub fn build_owner_build_context(
     let mut economic_cluster = Vec::new();
     let mut defensive_cluster = Vec::new();
     for structure in &owner_buildings {
-        let center = structure.footprint.center_world();
+        let center = structure.footprint.center_world(grid);
         match build_zone_for_kind(structure.kind) {
             FactionBuildZone::Housing => housing_cluster.push(center),
             FactionBuildZone::Military => military_cluster.push(center),
@@ -254,8 +261,9 @@ pub fn score_build_site_candidate(
     kind: BuildingKind,
     footprint: BuildingFootprint,
     ctx: &OwnerBuildContext,
+    grid: &MapGridDimensions,
 ) -> f32 {
-    let center = footprint.center_world();
+    let center = footprint.center_world(grid);
     let radius = center.distance(ctx.core_center);
     let zone = build_zone_for_kind(kind);
     let nearest_cluster_dist = |cluster: &[Vec2]| -> Option<f32> {
@@ -267,14 +275,14 @@ pub fn score_build_site_candidate(
     let nearest_building_dist = ctx
         .all_buildings
         .iter()
-        .map(|existing| existing.footprint.center_world().distance(center))
+        .map(|existing| existing.footprint.center_world(grid).distance(center))
         .min_by(|a, b| a.total_cmp(b))
         .unwrap_or(ctx.base_radius);
     let nearest_tower_dist = ctx
         .all_buildings
         .iter()
         .filter(|existing| matches!(existing.kind, BuildingKind::Tower | BuildingKind::OrcTower))
-        .map(|existing| existing.footprint.center_world().distance(center))
+        .map(|existing| existing.footprint.center_world(grid).distance(center))
         .min_by(|a, b| a.total_cmp(b));
 
     let mut score = (CELL_SIZE.x * 0.8 - nearest_building_dist).max(0.0) * 12.0;
@@ -341,6 +349,7 @@ pub fn choose_build_site_origin(
     tilemap: &TileMap,
     blocked_cells: &HashSet<IVec2>,
     ctx: &OwnerBuildContext,
+    grid: &MapGridDimensions,
 ) -> Option<IVec2> {
     let size = planner_building_footprint(kind);
     let existing_buildings = ctx
@@ -364,7 +373,7 @@ pub fn choose_build_site_origin(
                 continue;
             }
             let footprint = BuildingFootprint { origin, size };
-            let score = score_build_site_candidate(kind, footprint, ctx);
+            let score = score_build_site_candidate(kind, footprint, ctx, grid);
             candidates.push((score, origin));
         }
     }
@@ -434,6 +443,13 @@ mod tests {
         }
     }
 
+    fn test_grid_24() -> MapGridDimensions {
+        MapGridDimensions {
+            width: 24,
+            height: 24,
+        }
+    }
+
     #[test]
     fn build_action_selection_respects_emergency_reserve() {
         let actions = vec![FactionAiBuildPlan {
@@ -453,8 +469,9 @@ mod tests {
     #[test]
     fn tower_sites_score_farther_out_than_inner_tower_sites() {
         let tilemap = all_grass_tilemap(24, 24);
+        let grid = test_grid_24();
         let owner_buildings = vec![castle(IVec2::new(10, 10))];
-        let ctx = build_owner_build_context(owner_buildings.clone(), owner_buildings, Vec::new());
+        let ctx = build_owner_build_context(owner_buildings.clone(), owner_buildings, Vec::new(), &grid);
         let blocked = HashSet::new();
 
         let inner_tower_footprint = BuildingFootprint {
@@ -462,7 +479,7 @@ mod tests {
             size: planner_building_footprint(BuildingKind::Tower),
         };
         let chosen_tower_origin =
-            choose_build_site_origin(BuildingKind::Tower, &tilemap, &blocked, &ctx)
+            choose_build_site_origin(BuildingKind::Tower, &tilemap, &blocked, &ctx, &grid)
                 .expect("tower origin");
         let chosen_tower_footprint = BuildingFootprint {
             origin: chosen_tower_origin,
@@ -470,9 +487,9 @@ mod tests {
         };
 
         let inner_score =
-            score_build_site_candidate(BuildingKind::Tower, inner_tower_footprint, &ctx);
+            score_build_site_candidate(BuildingKind::Tower, inner_tower_footprint, &ctx, &grid);
         let chosen_score =
-            score_build_site_candidate(BuildingKind::Tower, chosen_tower_footprint, &ctx);
+            score_build_site_candidate(BuildingKind::Tower, chosen_tower_footprint, &ctx, &grid);
 
         assert!(
             chosen_score < inner_score,
@@ -483,27 +500,30 @@ mod tests {
     #[test]
     fn choose_build_site_origin_pushes_towers_farther_out_than_houses() {
         let tilemap = all_grass_tilemap(24, 24);
+        let grid = test_grid_24();
         let owner_buildings = vec![castle(IVec2::new(10, 10))];
-        let ctx = build_owner_build_context(owner_buildings.clone(), owner_buildings, Vec::new());
+        let ctx = build_owner_build_context(owner_buildings.clone(), owner_buildings, Vec::new(), &grid);
         let blocked = HashSet::new();
 
-        let house_origin = choose_build_site_origin(BuildingKind::House, &tilemap, &blocked, &ctx)
-            .expect("house origin");
-        let tower_origin = choose_build_site_origin(BuildingKind::Tower, &tilemap, &blocked, &ctx)
-            .expect("tower origin");
+        let house_origin =
+            choose_build_site_origin(BuildingKind::House, &tilemap, &blocked, &ctx, &grid)
+                .expect("house origin");
+        let tower_origin =
+            choose_build_site_origin(BuildingKind::Tower, &tilemap, &blocked, &ctx, &grid)
+                .expect("tower origin");
 
         let core = ctx.core_center;
         let house_radius = BuildingFootprint {
             origin: house_origin,
             size: planner_building_footprint(BuildingKind::House),
         }
-        .center_world()
+        .center_world(&grid)
         .distance(core);
         let tower_radius = BuildingFootprint {
             origin: tower_origin,
             size: planner_building_footprint(BuildingKind::Tower),
         }
-        .center_world()
+        .center_world(&grid)
         .distance(core);
 
         assert!(tower_radius > house_radius);

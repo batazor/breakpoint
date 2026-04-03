@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use big_brain::actions::StepsBuilder;
 use big_brain::prelude::*;
+use big_brain::BigBrainSet;
 use big_brain_derive::{ActionBuilder, ScorerBuilder};
 use game_types::{Hp, LookDirection, RelationClass, Relations, TamedBy, Vision};
 
@@ -8,6 +9,7 @@ mod actions;
 mod combat_role;
 mod core;
 mod filters;
+mod score_smoothing;
 mod support;
 mod targeting;
 mod worker;
@@ -25,7 +27,7 @@ use crate::{
     combat::{ArrowProjectileKind, ally_needs_help},
     farming::NpcFarmingTask,
     inventory::{Inventory, ItemKind},
-    map::{CELL_SIZE, TileMap, cell_center_local},
+    map::{CELL_SIZE, MapGridDimensions, TileMap, cell_center_local},
     navigation::{
         choose_archer_retreat_cell, choose_archer_support_cell, choose_lancer_engage_cell,
         nearest_archer_enemy_cell, nearest_footprint_cell, nearest_owned_footprint_cell,
@@ -48,6 +50,7 @@ use crate::{
 };
 use sheep::MoverOccupancy;
 
+use self::score_smoothing::{init_utility_score_ema, smooth_utility_scorer_scores};
 use self::{
     actions::{
         apply_npc_intent_system, maintain_npc_intent_system,
@@ -144,6 +147,17 @@ impl Plugin for NpcAiPlugin {
         .add_systems(
             PreUpdate,
             (
+                init_utility_score_ema,
+                smooth_utility_scorer_scores,
+            )
+                .chain()
+                .after(BigBrainSet::Scorers)
+                .before(BigBrainSet::Thinkers)
+                .run_if(in_playing_state),
+        )
+        .add_systems(
+            PreUpdate,
+            (
                 apply_npc_intent_system,
                 maintain_npc_intent_system,
                 wait_for_food_resolved_system,
@@ -206,6 +220,19 @@ pub struct NpcIntentHistory {
 pub struct NpcCombatNavPlan {
     pub goal: NpcMotionGoal,
     pub position: Vec2,
+}
+
+/// Защёлки дистанции для лучника: меньше дёрганья на границах retreat / hold.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArcherTacticalHysteresis {
+    pub retreat_latched: bool,
+    pub hold_latched: bool,
+}
+
+/// Защёлка «в бою с угрозой у лучника» для копейщика, бочки, факела и гоблина.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct LancerTacticalHysteresis {
+    pub engage_latched: bool,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +322,7 @@ fn should_delay_intent_switch(
     history: Option<&NpcIntentHistory>,
     next_intent: NpcUtilityIntentKind,
     now_secs: f64,
+    need_tuning: Option<&NpcNeedTuning>,
 ) -> bool {
     let Some(current_intent) = current_intent else {
         return false;
@@ -305,7 +333,11 @@ fn should_delay_intent_switch(
     let Some(history) = history else {
         return false;
     };
-    now_secs - history.last_changed_at < INTENT_SWITCH_COOLDOWN_SECS as f64
+    let cooldown_secs = INTENT_SWITCH_COOLDOWN_SECS as f64
+        * need_tuning
+            .map(|t| t.intent_cooldown_scale as f64)
+            .unwrap_or(1.0);
+    now_secs - history.last_changed_at < cooldown_secs
 }
 
 fn record_intent_change(
@@ -503,7 +535,7 @@ fn attach_worker_thinkers(
     >,
 ) {
     for (entity, kind) in &workers {
-        if !matches!(kind, NpcKind::Pawn) {
+        if !matches!(kind, NpcKind::Settler) {
             continue;
         }
 
@@ -618,8 +650,9 @@ fn worker_has_local_threat(
     hostile_buildings: &Query<(&Transform, &PlayerId), With<Building>>,
     faction_diplomacy: &Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: &Query<(&PlayerId, &FactionPower), With<Player>>,
+    grid: &MapGridDimensions,
 ) -> bool {
-    let self_pos = cell_center_local(actor_cell);
+    let self_pos = cell_center_local(actor_cell, grid);
 
     animals
         .iter()
@@ -884,7 +917,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Npc,
-                NpcKind::Pawn,
+                NpcKind::Settler,
                 NpcUtilityIntent {
                     kind: NpcUtilityIntentKind::Idle,
                 },
@@ -997,7 +1030,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Npc,
-                NpcKind::Pawn,
+                NpcKind::Settler,
                 Transform::from_translation(Vec3::new(24.0, 0.0, 0.0)),
                 Hp {
                     current: 40,

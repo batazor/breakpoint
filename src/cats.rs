@@ -12,10 +12,14 @@ use crate::{
     buildings::{Building, BuildingFootprint},
     hud::{DeveloperMode, HudPointerBlock, LocalPlayerId, NpcContextMenuState, SelectedActor},
     inventory::{Inventory, ItemKind, ItemStack, WorldItem},
-    map::{CELL_SIZE, MapRootEntity, WorldSeedCandidates, cell_center_local, world_pos_to_cell},
+    map::{
+        CELL_SIZE, MapGridDimensions, MapRootEntity, WorldSeedCandidates, cell_center_local,
+        world_pos_to_cell,
+    },
     mice::{Mouse, MouseDeathDay},
     navigation::{ManualMoveOrder, NpcNavTarget},
     npcs::{Npc, NpcMotionGoal},
+    quests::CatPetStatus,
     rats::{Rat, RatDeathDay},
     resources::{Player, PlayerId, Stockpile},
     vision::HoveredActor,
@@ -31,7 +35,8 @@ const CAT_ATTACK_FRAMES: u32 = 8;
 const CAT_HURT_FRAMES: u32 = 4;
 const CAT_JUMP_FRAMES: u32 = 3;
 const CAT_RUNNING_JUMP_FRAMES: u32 = 3;
-const CAT_WORLD_SCALE: f32 = 1.08;
+/// Визуальный размер модели относительно клетки (~2× от исходного 1.08).
+const CAT_WORLD_SCALE: f32 = 1.08 * 2.0;
 const CAT_BASE_Z: f32 = 1.76;
 const CAT_PERCH_Z: f32 = 2.48;
 const CAT_IDLE_MIN_SECS: f32 = 1.8;
@@ -40,6 +45,8 @@ const CAT_PERCH_MIN_SECS: f32 = 3.2;
 const CAT_PERCH_MAX_SECS: f32 = 6.4;
 const CAT_MOVE_EPSILON: f32 = 6.0;
 const CAT_STEAL_RANGE: f32 = 18.0;
+/// На сколько дальше порога держим «в зоне» удара/кражи, чтобы не дёргаться на границе.
+const CAT_DISTANCE_HYSTERESIS_EXTRA: f32 = 4.0;
 const CAT_FOOD_SEARCH_RADIUS: f32 = CELL_SIZE.x * 7.5;
 const CAT_BUILDING_PERCH_RADIUS: f32 = CELL_SIZE.x * 5.5;
 const CAT_RESPAWN_DELAY_SECS: f32 = 2.2;
@@ -121,6 +128,10 @@ pub struct CatBrain {
     pub ground_target: Vec2,
     pub food_target: Option<Entity>,
     pub prey_target: Option<Entity>,
+    /// Гистерезис дистанции удара по добыче (см. `range_hysteresis_in_range`).
+    pub prey_strike_latched: bool,
+    /// Гистерезис дистанции кражи еды с земли.
+    pub food_pickup_latched: bool,
     pub perch_building: Option<Entity>,
     pub idle_timer: Timer,
     pub perch_timer: Timer,
@@ -135,6 +146,28 @@ pub struct CatBrain {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct NpcFeedCatOrder {
     pub target: Entity,
+}
+
+/// Вход в зону при `dist <= enter`, выход только при `dist > release` (`release >= enter`).
+pub(super) fn range_hysteresis_in_range(
+    latched: &mut bool,
+    dist: f32,
+    enter: f32,
+    release: f32,
+) -> bool {
+    debug_assert!(release >= enter);
+    if *latched {
+        if dist > release {
+            *latched = false;
+        }
+    } else if dist <= enter {
+        *latched = true;
+    }
+    if *latched {
+        dist <= release
+    } else {
+        dist <= enter
+    }
 }
 
 #[derive(Resource, Default)]
@@ -268,6 +301,7 @@ fn ensure_cat_exists(
     mut respawn: ResMut<CatRespawnState>,
     candidates: Res<WorldSeedCandidates>,
     map_root: Res<MapRootEntity>,
+    grid: Res<MapGridDimensions>,
     existing: Query<Entity, With<Cat>>,
 ) {
     if !assets.ready {
@@ -286,7 +320,7 @@ fn ensure_cat_exists(
     let Some(cell) = pick_cat_spawn_cell(&candidates, respawn.last_spawn_cell) else {
         return;
     };
-    spawn_cat(&mut commands, map_root.0, &assets, cell);
+    spawn_cat(&mut commands, map_root.0, &assets, cell, &grid);
     respawn.last_spawn_cell = Some(cell);
     respawn.missing_secs = 0.0;
 }
@@ -296,8 +330,9 @@ pub(crate) fn spawn_cat(
     map_root: Entity,
     assets: &CatAssets,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) -> Entity {
-    let pos = cell_center_local(cell) + Vec2::new(0.0, CELL_SIZE.y * 0.12);
+    let pos = cell_center_local(cell, grid) + Vec2::new(0.0, CELL_SIZE.y * 0.12);
     let cat = commands
         .spawn((
             Name::new("Stray Cat"),
@@ -312,6 +347,8 @@ pub(crate) fn spawn_cat(
                 ground_target: pos,
                 food_target: None,
                 prey_target: None,
+                prey_strike_latched: false,
+                food_pickup_latched: false,
                 perch_building: None,
                 idle_timer: Timer::from_seconds(random_idle_secs(), TimerMode::Once),
                 perch_timer: Timer::from_seconds(random_perch_secs(), TimerMode::Once),
@@ -351,6 +388,7 @@ pub(crate) fn spawn_cat(
 fn update_cat_ai(
     time: Res<Time>,
     candidates: Res<WorldSeedCandidates>,
+    grid: Res<MapGridDimensions>,
     buildings: Query<(Entity, &BuildingFootprint), With<Building>>,
     items: Query<(Entity, &Transform, &ItemStack), With<WorldItem>>,
     rats: Query<(Entity, &Transform, &Hp, Option<&RatDeathDay>), With<Rat>>,
@@ -396,11 +434,11 @@ fn update_cat_ai(
             continue;
         }
 
-        if try_start_perch(&mut brain, pos, &buildings) {
+        if try_start_perch(&mut brain, pos, &buildings, &grid) {
             continue;
         }
 
-        start_random_wander_or_idle(&mut brain, pos, &candidates);
+        start_random_wander_or_idle(&mut brain, pos, &candidates, &grid);
     }
 }
 
@@ -478,6 +516,7 @@ fn cats_steal_food(
     mut cats: Query<(&Transform, &mut CatBrain, &mut Hp), With<Cat>>,
     mut items: Query<(Entity, &Transform, &mut ItemStack), With<WorldItem>>,
     candidates: Res<WorldSeedCandidates>,
+    grid: Res<MapGridDimensions>,
 ) {
     for (tf, mut brain, mut hp) in &mut cats {
         if brain.state != CatState::ChaseFood {
@@ -494,12 +533,16 @@ fn cats_steal_food(
             reset_cat_to_idle(&mut brain, tf.translation.truncate());
             continue;
         }
-        if tf
+        let steal_dist = tf
             .translation
             .truncate()
-            .distance(item_tf.translation.truncate())
-            > CAT_STEAL_RANGE
-        {
+            .distance(item_tf.translation.truncate());
+        if !range_hysteresis_in_range(
+            &mut brain.food_pickup_latched,
+            steal_dist,
+            CAT_STEAL_RANGE,
+            CAT_STEAL_RANGE + CAT_DISTANCE_HYSTERESIS_EXTRA,
+        ) {
             continue;
         }
 
@@ -507,8 +550,9 @@ fn cats_steal_food(
         hp.current = (hp.current + 1).min(hp.max);
         brain.hunger = (brain.hunger + CAT_HUNGER_RESTORE_FOOD).min(100.0);
         brain.food_target = None;
+        brain.food_pickup_latched = false;
         brain.perch_building = None;
-        if let Some(target) = random_ground_target(tf.translation.truncate(), &candidates) {
+        if let Some(target) = random_ground_target(tf.translation.truncate(), &candidates, &grid) {
             set_cat_pose(&mut brain, CatState::Wander, CatClip::Run);
             brain.target = target;
         } else {
@@ -638,6 +682,7 @@ pub fn sync_feed_cat_orders(
 
 pub fn execute_feed_cat_orders(
     mut commands: Commands,
+    mut cat_pet: ResMut<CatPetStatus>,
     mut npcs: Query<
         (
             Entity,
@@ -693,6 +738,7 @@ pub fn execute_feed_cat_orders(
             RelationClass::Animal,
         );
         cat_relations.add_score_to_entity(npc_entity, CAT_FEED_RELATION_DELTA, RelationClass::Npc);
+        cat_pet.mark_cat_interaction(owner.0);
         commands
             .entity(npc_entity)
             .remove::<NpcFeedCatOrder>()
@@ -715,6 +761,8 @@ fn reset_cat_to_idle(brain: &mut CatBrain, pos: Vec2) {
     brain.ground_target = pos;
     brain.food_target = None;
     brain.prey_target = None;
+    brain.prey_strike_latched = false;
+    brain.food_pickup_latched = false;
     brain.perch_building = None;
     brain.idle_timer = Timer::from_seconds(random_idle_secs(), TimerMode::Once);
     brain.attack_timer = Timer::from_seconds(CAT_ATTACK_ANIM_SECS, TimerMode::Once);
@@ -813,6 +861,10 @@ fn sync_food_chase(
         set_cat_clip(brain, CatClip::Run);
         return true;
     }
+    // Нет предмета еды на земле — но может быть охота на добычу (`prey_target`).
+    if brain.food_target.is_none() {
+        return false;
+    }
     reset_cat_to_idle(brain, pos);
     false
 }
@@ -823,8 +875,9 @@ fn sync_prey_chase(
     mice: &Query<(Entity, &Transform, &Hp, Option<&MouseDeathDay>), With<Mouse>>,
     birds: &Query<(Entity, &Transform, &Hp, &BirdBrain, Option<&BirdDeathDay>), With<Bird>>,
 ) -> bool {
-    if brain.state == CatState::ChaseFood {
+    if brain.state == CatState::ChaseFood && brain.food_target.is_some() {
         brain.prey_target = None;
+        brain.prey_strike_latched = false;
         return false;
     }
     let Some(target) = brain.prey_target else {
@@ -832,6 +885,7 @@ fn sync_prey_chase(
     };
     let Some(prey_pos) = live_prey_position(target, rats, mice, birds) else {
         brain.prey_target = None;
+        brain.prey_strike_latched = false;
         return false;
     };
     set_cat_pose(brain, CatState::ChaseFood, CatClip::Run);
@@ -855,7 +909,9 @@ fn try_start_prey_hunt(
     };
     set_cat_pose(brain, CatState::ChaseFood, CatClip::Run);
     brain.prey_target = Some(prey_entity);
+    brain.prey_strike_latched = false;
     brain.food_target = None;
+    brain.food_pickup_latched = false;
     brain.target = prey_pos;
     true
 }
@@ -871,7 +927,9 @@ fn try_start_food_chase(
     };
     set_cat_pose(brain, CatState::ChaseFood, CatClip::Run);
     brain.food_target = Some(food_entity);
+    brain.food_pickup_latched = false;
     brain.prey_target = None;
+    brain.prey_strike_latched = false;
     brain.target = food_pos;
     true
 }
@@ -880,11 +938,12 @@ fn try_start_perch(
     brain: &mut CatBrain,
     pos: Vec2,
     buildings: &Query<(Entity, &BuildingFootprint), With<Building>>,
+    grid: &MapGridDimensions,
 ) -> bool {
     if rand::rng().random::<f32>() >= 0.34 {
         return false;
     }
-    let Some((building_entity, perch_pos, ground_target)) = nearby_perch(pos, buildings) else {
+    let Some((building_entity, perch_pos, ground_target)) = nearby_perch(pos, buildings, grid) else {
         return false;
     };
     set_cat_pose(brain, CatState::JumpToPerch, CatClip::RunningJump);
@@ -894,8 +953,13 @@ fn try_start_perch(
     true
 }
 
-fn start_random_wander_or_idle(brain: &mut CatBrain, pos: Vec2, candidates: &WorldSeedCandidates) {
-    if let Some(target) = random_ground_target(pos, candidates) {
+fn start_random_wander_or_idle(
+    brain: &mut CatBrain,
+    pos: Vec2,
+    candidates: &WorldSeedCandidates,
+    grid: &MapGridDimensions,
+) {
+    if let Some(target) = random_ground_target(pos, candidates, grid) {
         set_cat_pose(brain, CatState::Wander, CatClip::Walk);
         brain.target = target;
     } else {
@@ -925,8 +989,12 @@ fn pick_cat_spawn_cell(
     Some(cells[rng.random_range(0..cells.len())])
 }
 
-fn random_ground_target(origin: Vec2, candidates: &WorldSeedCandidates) -> Option<Vec2> {
-    let origin_cell = world_pos_to_cell(origin)?;
+fn random_ground_target(
+    origin: Vec2,
+    candidates: &WorldSeedCandidates,
+    grid: &MapGridDimensions,
+) -> Option<Vec2> {
+    let origin_cell = world_pos_to_cell(origin, grid)?;
     let mut options = candidates
         .sheep_cells
         .iter()
@@ -941,7 +1009,7 @@ fn random_ground_target(origin: Vec2, candidates: &WorldSeedCandidates) -> Optio
     }
     let mut rng = rand::rng();
     let cell = options.swap_remove(rng.random_range(0..options.len()));
-    Some(cell_center_local(cell) + Vec2::new(0.0, CELL_SIZE.y * 0.12))
+    Some(cell_center_local(cell, grid) + Vec2::new(0.0, CELL_SIZE.y * 0.12))
 }
 
 fn nearest_meat_item(
@@ -968,11 +1036,12 @@ fn nearest_meat_item(
 fn nearby_perch(
     origin: Vec2,
     buildings: &Query<(Entity, &BuildingFootprint), With<Building>>,
+    grid: &MapGridDimensions,
 ) -> Option<(Entity, Vec2, Vec2)> {
     let mut best = None;
     let mut best_dist_sq = CAT_BUILDING_PERCH_RADIUS * CAT_BUILDING_PERCH_RADIUS;
     for (entity, footprint) in buildings {
-        let center = footprint.center_world();
+        let center = footprint.center_world(grid);
         let dist_sq = origin.distance_squared(center);
         if dist_sq > best_dist_sq {
             continue;

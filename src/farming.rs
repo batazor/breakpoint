@@ -17,8 +17,8 @@ use crate::{
     hud::{HudPointerBlock, HudScrollArea, SelectedActor, UiPointerBlocker},
     inventory::{Inventory, ItemKind, spawn_world_item},
     map::{
-        CELL_SIZE, MapRootEntity, TileKind, TileMap, YSort, cell_center_local, grass_cells,
-        world_pos_to_cell,
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, YSort, cell_center_local,
+        grass_cells, world_pos_to_cell,
     },
     npc_ai::{NpcUtilityIntent, NpcUtilityIntentKind},
     npcs::{
@@ -278,6 +278,7 @@ pub fn setup_wild_crops(
     tilemap: Res<TileMap>,
     occupancy: Res<MoverOccupancy>,
     from_save: Res<crate::save_game::PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
     buildings: Query<&BuildingFootprint, With<Building>>,
     trees: Query<&Transform, With<Tree>>,
     bushes: Query<&Transform, With<Bush>>,
@@ -294,17 +295,17 @@ pub fn setup_wild_crops(
     blocked.extend(
         trees
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
     blocked.extend(
         bushes
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
     blocked.extend(
         rocks
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
 
     let mut candidates = grass_cells(&tilemap);
@@ -352,6 +353,7 @@ pub fn advance_crop_growth(time: Res<Time>, mut crops: Query<&mut CropPlot>) {
 
 pub fn sync_crop_visuals(
     assets: Option<Res<CropAssets>>,
+    grid: Res<MapGridDimensions>,
     mut commands: Commands,
     q: Query<(Entity, &CropPlot), Or<(Added<CropPlot>, Changed<CropPlot>)>>,
 ) {
@@ -377,7 +379,7 @@ pub fn sync_crop_visuals(
                 ..default()
             },
             Transform::from_translation(
-                (cell_center_local(crop.cell) + Vec2::new(0.0, CELL_SIZE.y * 0.44))
+                (cell_center_local(crop.cell, &grid) + Vec2::new(0.0, CELL_SIZE.y * 0.44))
                     .extend(CROP_WORLD_Z),
             ),
             YSort {
@@ -629,7 +631,7 @@ pub fn harvest_mature_crops(
         );
         commands.entity(npc_entity).insert(match npc_kind {
             crate::npcs::NpcKind::Goblin => NpcWorkFx::new_goblin_dig(),
-            _ => NpcWorkFx::new_pawn(),
+            _ => NpcWorkFx::new_settler(),
         });
         harvest_cooldowns.insert(npc_entity, CROP_HARVEST_COOLDOWN_SECS);
     }
@@ -676,7 +678,7 @@ pub fn dig_up_wild_crops(
         commands.entity(crop_entity).despawn();
         commands.entity(npc_entity).insert(match npc_kind {
             crate::npcs::NpcKind::Goblin => NpcWorkFx::new_goblin_dig(),
-            _ => NpcWorkFx::new_pawn(),
+            _ => NpcWorkFx::new_settler(),
         });
         dig_up_cooldowns.insert(npc_entity, CROP_DIG_UP_COOLDOWN_SECS);
     }
@@ -761,7 +763,7 @@ pub fn plant_saplings_in_gardens(
         );
         commands.entity(npc_entity).insert(match npc_kind {
             crate::npcs::NpcKind::Goblin => NpcWorkFx::new_goblin_dig(),
-            _ => NpcWorkFx::new_pawn(),
+            _ => NpcWorkFx::new_settler(),
         });
         plant_cooldowns.insert(npc_entity, CROP_PLANT_COOLDOWN_SECS);
     }
@@ -802,7 +804,7 @@ pub fn water_garden_crops(
             .tick(Duration::from_secs_f32(CROP_WATER_GROWTH_BOOST_SECS));
         commands.entity(npc_entity).insert(match npc_kind {
             crate::npcs::NpcKind::Goblin => NpcWorkFx::new_goblin_water(),
-            _ => NpcWorkFx::new_pawn(),
+            _ => NpcWorkFx::new_settler(),
         });
         water_cooldowns.insert(npc_entity, CROP_WATER_COOLDOWN_SECS);
     }
@@ -813,6 +815,7 @@ pub fn goblin_fish_from_shore(
     time: Res<Time>,
     map_root: Res<MapRootEntity>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     npcs: Query<
         (
             Entity,
@@ -858,7 +861,7 @@ pub fn goblin_fish_from_shore(
             map_root.0,
             ItemKind::Food,
             1,
-            cell_center_local(target_cell).extend(1.0),
+            cell_center_local(target_cell, &grid).extend(1.0),
         );
         commands
             .entity(npc_entity)
@@ -873,6 +876,7 @@ pub fn sprout_wild_crops_over_time(
     map_root: Res<MapRootEntity>,
     tilemap: Res<TileMap>,
     occupancy: Res<MoverOccupancy>,
+    grid: Res<MapGridDimensions>,
     buildings: Query<&BuildingFootprint, With<Building>>,
     trees: Query<&Transform, With<Tree>>,
     bushes: Query<&Transform, With<Bush>>,
@@ -892,17 +896,17 @@ pub fn sprout_wild_crops_over_time(
     blocked.extend(
         trees
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
     blocked.extend(
         bushes
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
     blocked.extend(
         rocks
             .iter()
-            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate())),
+            .filter_map(|tf| world_pos_to_cell(tf.translation.truncate(), &grid)),
     );
     blocked.extend(crops.iter().map(|crop| crop.cell));
 
@@ -976,9 +980,8 @@ fn can_npc_farm(
                 NpcUtilityIntentKind::WorkEconomy | NpcUtilityIntentKind::ForageFood
             )
         }),
-        NpcRole::Pawn
+        NpcRole::Settler
         | NpcRole::Farmer
-        | NpcRole::Settler
         | NpcRole::Builder
         | NpcRole::AnimalKeeper => true,
         _ => false,

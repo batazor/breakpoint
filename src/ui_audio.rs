@@ -5,7 +5,7 @@ use bevy_kira_audio::{
 };
 
 use crate::asset_loading::AppState;
-use crate::hud::{LunexTsButtonHover, LunexUiDisabled, ResourceEditModalState};
+use crate::hud::ResourceEditModalState;
 
 #[derive(Resource, Clone)]
 pub struct UiAudioAssets {
@@ -53,44 +53,6 @@ fn play_ui_button_sounds(
             Interaction::None => {}
         }
     }
-}
-
-/// Общие звуки для Lunex-кнопок (меню, топбар, настройки в игре).
-pub fn lunex_ts_pointer_over(
-    ev: On<Pointer<Over>>,
-    audio: Res<Audio>,
-    sounds: Res<UiAudioAssets>,
-    disabled: Query<&LunexUiDisabled>,
-    mut q: Query<&mut LunexTsButtonHover>,
-) {
-    if disabled.get(ev.entity).is_ok_and(|d| d.0) {
-        return;
-    }
-    if let Ok(mut h) = q.get_mut(ev.entity) {
-        h.0 = true;
-    }
-    audio.play(sounds.hover.clone()).with_volume(-16.0);
-}
-
-pub fn lunex_ts_pointer_out(
-    ev: On<Pointer<Out>>,
-    mut q: Query<&mut LunexTsButtonHover>,
-) {
-    if let Ok(mut h) = q.get_mut(ev.entity) {
-        h.0 = false;
-    }
-}
-
-pub fn lunex_ts_pointer_click_sound(
-    ev: On<Pointer<Click>>,
-    audio: Res<Audio>,
-    sounds: Res<UiAudioAssets>,
-    disabled: Query<&LunexUiDisabled>,
-) {
-    if disabled.get(ev.entity).is_ok_and(|d| d.0) {
-        return;
-    }
-    audio.play(sounds.click.clone()).with_volume(-10.0);
 }
 
 fn play_resource_modal_close_sound(

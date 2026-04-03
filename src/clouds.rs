@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
 use crate::{
-    map::{CELL_SIZE, MapRootEntity, map_half_extent},
+    map::{CELL_SIZE, MapGridDimensions, MapRootEntity, map_half_extent},
     map_procgen::MapGenConfig,
     time_of_day::GameClock,
 };
@@ -184,6 +184,7 @@ pub fn setup_clouds(
     asset_server: Res<AssetServer>,
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
+    grid: Res<MapGridDimensions>,
 ) {
     let assets = CloudAssets {
         images: [
@@ -206,7 +207,7 @@ pub fn setup_clouds(
     variants.truncate(CLOUD_COUNT);
     variants.shuffle(&mut rng);
 
-    let half = map_half_extent();
+    let half = map_half_extent(&grid);
     let min_x = -half.x - CLOUD_SPAWN_MARGIN_X;
     let max_x = half.x + CLOUD_SPAWN_MARGIN_X;
 
@@ -277,8 +278,12 @@ pub fn sync_cloud_colors(clock: Res<GameClock>, mut q: Query<&mut Sprite, With<C
     }
 }
 
-pub fn animate_clouds(time: Res<Time>, mut q: Query<(&Cloud, &mut Transform, &Sprite)>) {
-    let half = map_half_extent();
+pub fn animate_clouds(
+    time: Res<Time>,
+    grid: Res<MapGridDimensions>,
+    mut q: Query<(&Cloud, &mut Transform, &Sprite)>,
+) {
+    let half = map_half_extent(&grid);
     let wrap_left = -half.x - CLOUD_SPAWN_MARGIN_X * 1.4;
     let wrap_right = half.x + CLOUD_SPAWN_MARGIN_X * 1.4;
 

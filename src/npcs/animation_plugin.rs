@@ -5,7 +5,7 @@ use crate::animals::Animal;
 use crate::asset_loading::in_playing_state;
 use crate::buildings::Building;
 use crate::farming::{NpcFarmingTask, NpcFarmingTaskKind};
-use crate::map::{TileKind, TileMap, world_pos_to_cell};
+use crate::map::{MapGridDimensions, TileKind, TileMap, world_pos_to_cell};
 use crate::navigation::NpcNavTarget;
 use crate::npc_ai::{NpcMeleePosturePlan, NpcUtilityIntent, NpcUtilityIntentKind};
 use crate::resources::{
@@ -199,6 +199,7 @@ fn animate_goblin_death_fx(
 fn animate_npc_visuals(
     time: Res<Time>,
     tilemap: Res<TileMap>,
+    map_grid: Res<MapGridDimensions>,
     assets: Res<NpcAssets>,
     cells: Query<&MapCell, With<Npc>>,
     sleep_q: Query<&Sleep, With<Npc>>,
@@ -383,7 +384,7 @@ fn animate_npc_visuals(
 
                 sprite.flip_x = look.value.x < -0.1;
             }
-            NpcKind::Pawn => {
+            NpcKind::Settler => {
                 let desired_state = if tossing {
                     NpcAnimationState::Work
                 } else if work_fx.is_some() {
@@ -434,7 +435,7 @@ fn animate_npc_visuals(
                 });
                 let current_tile = cell.and_then(|cell| tilemap.get(cell.0));
                 let target_tile = motion
-                    .and_then(|motion| world_pos_to_cell(motion.end))
+                    .and_then(|motion| world_pos_to_cell(motion.end, &map_grid))
                     .and_then(|cell| tilemap.get(cell));
                 let swimming = matches!(current_tile, Some(TileKind::Water))
                     || matches!(target_tile, Some(TileKind::Water));
@@ -699,54 +700,6 @@ fn animate_npc_visuals(
                         animation.frame,
                     );
                 }
-            }
-            NpcKind::Settler => {
-                let desired_state = if tossing {
-                    NpcAnimationState::Work
-                } else if melee_fx.is_some() {
-                    NpcAnimationState::Attack
-                } else if work_fx.is_some() {
-                    NpcAnimationState::Work
-                } else if motion.is_some() {
-                    NpcAnimationState::Walk
-                } else {
-                    NpcAnimationState::Idle
-                };
-                if animation.state != desired_state {
-                    animation.state = desired_state;
-                    animation.frame = 0;
-                    animation.timer = Timer::from_seconds(
-                        1.0 / pawn::animation_fps(desired_state),
-                        TimerMode::Repeating,
-                    );
-                    pawn::apply_animation_frame(
-                        &assets,
-                        &mut sprite,
-                        desired_state,
-                        0,
-                        inventory,
-                        equipped.copied(),
-                    );
-                }
-
-                animation.timer.tick(time.delta());
-                if animation.timer.just_finished() {
-                    let frame_count = pawn::animation_frames(animation.state);
-                    animation.frame = match animation.state {
-                        NpcAnimationState::Attack => (animation.frame + 1).min(frame_count - 1),
-                        _ => (animation.frame + 1) % frame_count,
-                    };
-                    pawn::apply_animation_frame(
-                        &assets,
-                        &mut sprite,
-                        animation.state,
-                        animation.frame,
-                        inventory,
-                        equipped.copied(),
-                    );
-                }
-
-                sprite.flip_x = look.value.x < -0.1;
             }
         }
     }

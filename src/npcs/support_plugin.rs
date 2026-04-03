@@ -583,10 +583,10 @@ fn npc_gather_resources(mut commands: Commands, mut world: GatherWorld) {
                 source.gold_left -= mined;
                 if mined > 0 {
                     world.audio_events.write(GameplayAudioEvent::ResourceMine);
-                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                    if matches!(npc_kind, NpcKind::Settler | NpcKind::Goblin) {
                         commands.entity(npc_entity).insert(match npc_kind {
                             NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
-                            _ => NpcWorkFx::new_pawn(),
+                            _ => NpcWorkFx::new_settler(),
                         });
                     }
                     spawn_world_item(
@@ -628,10 +628,10 @@ fn npc_gather_resources(mut commands: Commands, mut world: GatherWorld) {
                 source.stone_left -= mined;
                 if mined > 0 {
                     world.audio_events.write(GameplayAudioEvent::ResourceMine);
-                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                    if matches!(npc_kind, NpcKind::Settler | NpcKind::Goblin) {
                         commands.entity(npc_entity).insert(match npc_kind {
                             NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
-                            _ => NpcWorkFx::new_pawn(),
+                            _ => NpcWorkFx::new_settler(),
                         });
                     }
                     spawn_world_item(
@@ -673,10 +673,10 @@ fn npc_gather_resources(mut commands: Commands, mut world: GatherWorld) {
                 source.wood_left -= chopped;
                 if chopped > 0 {
                     world.audio_events.write(GameplayAudioEvent::ResourceChop);
-                    if matches!(npc_kind, NpcKind::Pawn | NpcKind::Goblin) {
+                    if matches!(npc_kind, NpcKind::Settler | NpcKind::Goblin) {
                         commands.entity(npc_entity).insert(match npc_kind {
                             NpcKind::Goblin => NpcWorkFx::new_goblin_mine(),
-                            _ => NpcWorkFx::new_pawn(),
+                            _ => NpcWorkFx::new_settler(),
                         });
                     }
                     spawn_world_item(

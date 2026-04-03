@@ -34,8 +34,11 @@ use crate::gatherables::{GoldSource, StoneSource, WoodSource};
 use crate::inventory::{
     EquippedTool, Inventory, InventoryCollector, ItemKind, ItemStack, spawn_world_item,
 };
-use crate::map::{CELL_SIZE, YSort, cell_center_local, world_pos_to_cell};
-use crate::npc_balance::{NPC_NEED_THRESHOLD_SCALE_MAX, NPC_NEED_THRESHOLD_SCALE_MIN};
+use crate::map::{CELL_SIZE, MapGridDimensions, YSort, cell_center_local, world_pos_to_cell};
+use crate::npc_balance::{
+    NPC_INTENT_COOLDOWN_SCALE_MAX, NPC_INTENT_COOLDOWN_SCALE_MIN, NPC_NEED_THRESHOLD_SCALE_MAX,
+    NPC_NEED_THRESHOLD_SCALE_MIN, NPC_UTILITY_SMOOTHING_SCALE_MAX, NPC_UTILITY_SMOOTHING_SCALE_MIN,
+};
 use crate::resources::{
     FactionDiplomacy, FactionDiplomacyStatus, FactionKind, FactionPower, Player, PlayerId,
     effective_ai_status_between, faction_raid_aggression_between,
@@ -118,8 +121,9 @@ pub struct CanSwim;
     serde::Deserialize,
 )]
 pub enum NpcKind {
-    /// Поселенец.
-    #[strum(message = "Pawn")]
+    /// Поселенец (универсальный рабочий людей; в сохранениях и JSON может встречаться как `Pawn`).
+    #[serde(alias = "Pawn")]
+    #[strum(message = "Settler")]
     Settler,
     /// Первый дальнобойный NPC.
     #[strum(message = "Archer")]
@@ -130,9 +134,6 @@ pub enum NpcKind {
     /// Поддержка и лечение союзников.
     #[strum(message = "Monk")]
     Monk,
-    /// Крестьянин с инструментами и рабочими анимациями.
-    #[strum(message = "Pawn")]
-    Pawn,
     /// Базовый орочий рабочий.
     #[strum(message = "Goblin")]
     Goblin,
@@ -157,7 +158,6 @@ impl NpcKind {
             | NpcKind::Archer
             | NpcKind::Lancer
             | NpcKind::Monk
-            | NpcKind::Pawn
             | NpcKind::Warrior => FactionKind::Human,
             NpcKind::Goblin | NpcKind::Barrel | NpcKind::Tnt | NpcKind::Torch => FactionKind::Orc,
         }
@@ -181,7 +181,9 @@ impl NpcKind {
     serde::Deserialize,
 )]
 pub enum NpcRole {
-    #[strum(message = "Pawn")]
+    /// Базовый гражданский работяга (в сохранениях может быть сериализован как `Pawn`).
+    #[serde(alias = "Pawn")]
+    #[strum(message = "Settler")]
     Settler,
     #[strum(message = "Archer")]
     Archer,
@@ -189,8 +191,6 @@ pub enum NpcRole {
     Lancer,
     #[strum(message = "Monk")]
     Monk,
-    #[strum(message = "Pawn")]
-    Pawn,
     #[strum(message = "Goblin")]
     Goblin,
     #[strum(message = "Warrior")]
@@ -222,7 +222,6 @@ impl NpcRole {
             | NpcRole::Archer
             | NpcRole::Lancer
             | NpcRole::Monk
-            | NpcRole::Pawn
             | NpcRole::Warrior
             | NpcRole::Miner
             | NpcRole::Soldier
@@ -251,9 +250,6 @@ impl NpcRole {
             }
             NpcRole::Monk => {
                 "Юнит поддержки. Держится позади фронта, лечит раненых союзников и не рассчитан на прямой ближний бой."
-            }
-            NpcRole::Pawn => {
-                "Крестьянин-работяга. Добывает ресурсы, носит базовые инструменты и помогает стройке."
             }
             NpcRole::Goblin => {
                 "Базовый гоблин-работяга орков. Строит, копает, рыбачит у берега, плавает и гоняется за утками."
@@ -297,7 +293,6 @@ impl NpcRole {
             NpcRole::Archer => None,
             NpcRole::Lancer => None,
             NpcRole::Monk => None,
-            NpcRole::Pawn => None,
             NpcRole::Goblin => None,
             NpcRole::Warrior => Some(ItemKind::Sword),
             NpcRole::Barrel => None,
@@ -318,7 +313,6 @@ impl NpcRole {
             NpcRole::Archer => Color::WHITE,
             NpcRole::Lancer => Color::WHITE,
             NpcRole::Monk => Color::WHITE,
-            NpcRole::Pawn => Color::WHITE,
             NpcRole::Goblin => Color::WHITE,
             NpcRole::Warrior => Color::WHITE,
             NpcRole::Barrel => Color::WHITE,
@@ -522,6 +516,10 @@ pub struct NpcTraits {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct NpcNeedTuning {
     pub threshold_scale: f32,
+    /// Множитель к `npc_balance::INTENT_SWITCH_COOLDOWN_SECS` (выше — реже смена интента).
+    pub intent_cooldown_scale: f32,
+    /// Множитель к скорости EMA utility-scorers (выше — быстрее реагирует на «сырые» скоры).
+    pub utility_smoothing_scale: f32,
 }
 
 impl NpcNeedTuning {
@@ -529,6 +527,11 @@ impl NpcNeedTuning {
         Self {
             threshold_scale: rng
                 .random_range(NPC_NEED_THRESHOLD_SCALE_MIN..=NPC_NEED_THRESHOLD_SCALE_MAX),
+            intent_cooldown_scale: rng
+                .random_range(NPC_INTENT_COOLDOWN_SCALE_MIN..=NPC_INTENT_COOLDOWN_SCALE_MAX),
+            utility_smoothing_scale: rng.random_range(
+                NPC_UTILITY_SMOOTHING_SCALE_MIN..=NPC_UTILITY_SMOOTHING_SCALE_MAX,
+            ),
         }
     }
 }
@@ -710,6 +713,8 @@ pub enum NpcMotionGoal {
     FreeTime,
     AcquireFood,
     Farm,
+    /// Идти к активной стройплощадке союзника.
+    Construction,
     Raid,
     Tactical,
     ManualOrder,
@@ -745,8 +750,8 @@ impl NpcSkills {
                 social: 2,
                 intellect: 2,
                 shooting: 1,
-                construction: 2,
-                mining: 2,
+                construction: 5,
+                mining: 5,
             },
             NpcRole::Archer => Self {
                 melee: 2,
@@ -771,14 +776,6 @@ impl NpcSkills {
                 shooting: 1,
                 construction: 1,
                 mining: 1,
-            },
-            NpcRole::Pawn => Self {
-                melee: 2,
-                social: 2,
-                intellect: 2,
-                shooting: 1,
-                construction: 5,
-                mining: 5,
             },
             NpcRole::Goblin => Self {
                 melee: 4,
@@ -1025,7 +1022,7 @@ impl NpcAnimation {
         }
     }
 
-    pub fn new_pawn() -> Self {
+    pub fn new_settler() -> Self {
         Self {
             state: NpcAnimationState::Idle,
             frame: 0,
@@ -1199,7 +1196,7 @@ pub struct NpcWorkFx {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NpcWorkFxVariant {
-    Pawn,
+    Settler,
     GoblinFishCast,
     GoblinDig,
     GoblinWater,
@@ -1208,10 +1205,10 @@ pub enum NpcWorkFxVariant {
 }
 
 impl NpcWorkFx {
-    pub fn new_pawn() -> Self {
+    pub fn new_settler() -> Self {
         Self {
             timer: Timer::from_seconds(pawn::work_duration_secs(), TimerMode::Once),
-            variant: NpcWorkFxVariant::Pawn,
+            variant: NpcWorkFxVariant::Settler,
         }
     }
 
@@ -1325,7 +1322,7 @@ struct NpcSpawnProfile {
 
 fn role_for_spawn_index(index: usize) -> NpcRole {
     match index % 7 {
-        0 => NpcRole::Pawn,
+        0 => NpcRole::Settler,
         1 => NpcRole::Miner,
         2 => NpcRole::Soldier,
         3 => NpcRole::Noble,
@@ -1337,11 +1334,10 @@ fn role_for_spawn_index(index: usize) -> NpcRole {
 
 fn role_for_kind(kind: NpcKind, spawn_index: usize) -> NpcRole {
     match kind {
-        NpcKind::Settler => NpcRole::Pawn,
+        NpcKind::Settler => role_for_spawn_index(spawn_index),
         NpcKind::Archer => NpcRole::Archer,
         NpcKind::Lancer => NpcRole::Lancer,
         NpcKind::Monk => NpcRole::Monk,
-        NpcKind::Pawn => role_for_spawn_index(spawn_index),
         NpcKind::Goblin => NpcRole::Goblin,
         NpcKind::Warrior => NpcRole::Warrior,
         NpcKind::Barrel => NpcRole::Barrel,
@@ -1396,7 +1392,6 @@ fn sprite_for_npc_kind(kind: NpcKind, role_color: Color, assets: &NpcAssets) -> 
             ..lancer::sprite(assets)
         },
         NpcKind::Monk => monk::sprite(assets),
-        NpcKind::Pawn => pawn::sprite(assets),
         NpcKind::Tnt => tnt::sprite(assets),
         NpcKind::Warrior => warrior::sprite(assets),
     }
@@ -1472,6 +1467,7 @@ pub(crate) fn spawn_npc(
     cell: IVec2,
     spawn_index: usize,
     owner: PlayerId,
+    grid: &MapGridDimensions,
 ) -> Entity {
     let mut rng = rand::rng();
     let role = role_for_kind(kind, spawn_index);
@@ -1513,7 +1509,7 @@ pub(crate) fn spawn_npc(
         MapCell(cell),
         sprite,
         YSort { base_z: 1.75 },
-        Transform::from_translation(cell_center_local(cell).extend(1.0)),
+        Transform::from_translation(cell_center_local(cell, grid).extend(1.0)),
     ));
     entity_cmd.insert((
         Vision::new(
@@ -1574,7 +1570,7 @@ pub(crate) fn spawn_npc(
             ),
             || matches!(kind, NpcKind::Monk),
         )
-        .insert_if(NpcAnimation::new_pawn(), || matches!(kind, NpcKind::Pawn))
+        .insert_if(NpcAnimation::new_settler(), || matches!(kind, NpcKind::Settler))
         .insert_if(NpcAnimation::new_goblin(), || {
             matches!(kind, NpcKind::Goblin)
         })
@@ -1642,6 +1638,7 @@ fn facing_direction_for_look(look: Vec2) -> NpcFacingDirection {
 pub fn npc_go_home_to_sleep(
     mut commands: Commands,
     time: Res<Time>,
+    grid: Res<MapGridDimensions>,
     residences: Query<
         &crate::buildings::BuildingFootprint,
         (
@@ -1705,8 +1702,8 @@ pub fn npc_go_home_to_sleep(
             {
                 commands.entity(entity).remove::<NpcMotion>();
             }
-            tf.translation.x = cell_center_local(cell.0).x;
-            tf.translation.y = cell_center_local(cell.0).y;
+            tf.translation.x = cell_center_local(cell.0, &grid).x;
+            tf.translation.y = cell_center_local(cell.0, &grid).y;
             continue;
         }
 
@@ -1722,7 +1719,7 @@ pub fn npc_go_home_to_sleep(
             tf.translation.x = pos.x;
             tf.translation.y = pos.y;
             if motion.timer.just_finished() {
-                if let Some(arrived_cell) = world_pos_to_cell(motion.end) {
+                if let Some(arrived_cell) = world_pos_to_cell(motion.end, &grid) {
                     cell.0 = arrived_cell;
                 }
                 tf.translation.x = motion.end.x;
@@ -1749,8 +1746,8 @@ pub fn npc_go_home_to_sleep(
             continue;
         }
 
-        let start = cell_center_local(cell.0);
-        let end = cell_center_local(next);
+        let start = cell_center_local(cell.0, &grid);
+        let end = cell_center_local(next, &grid);
         let direction = (end - start).normalize_or_zero();
         look.value = direction;
         let distance = start.distance(end).max(1.0);
@@ -1769,6 +1766,7 @@ pub fn npc_go_home_to_sleep(
 pub fn npc_raid_enemy_factions(
     mut commands: Commands,
     time: Res<Time>,
+    grid: Res<MapGridDimensions>,
     faction_diplomacy: Query<(&PlayerId, &FactionDiplomacy), With<Player>>,
     faction_power: Query<(&PlayerId, &FactionPower), With<Player>>,
     mut occupancy: ResMut<MoverOccupancy>,
@@ -1824,7 +1822,7 @@ pub fn npc_raid_enemy_factions(
             tf.translation.y = pos.y;
 
             if motion.timer.just_finished() {
-                if let Some(arrived_cell) = world_pos_to_cell(motion.end) {
+                if let Some(arrived_cell) = world_pos_to_cell(motion.end, &grid) {
                     cell.0 = arrived_cell;
                 }
                 tf.translation.x = motion.end.x;
@@ -1927,8 +1925,8 @@ pub fn npc_raid_enemy_factions(
             continue;
         }
 
-        let start = cell_center_local(cell.0);
-        let end = cell_center_local(next);
+        let start = cell_center_local(cell.0, &grid);
+        let end = cell_center_local(next, &grid);
         let direction = (end - start).normalize_or_zero();
         look.value = direction;
         let distance = start.distance(end).max(1.0);

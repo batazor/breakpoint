@@ -1,4 +1,10 @@
-//! Зум (колёсико), панорамирование мышью (средняя или правая кнопка) и клавишами WASD для ортокамеры карты.
+//! Камера карты: зум (колёсико с инерцией), панорама (средняя/правая кнопка), WASD.
+//!
+//! Параметры клавиш и лимиты зума — компонент [`PanCamera`] (форк Bevy `pan_camera`).
+
+mod pan_camera;
+
+pub use pan_camera::PanCamera;
 
 use bevy::{
     camera::OrthographicProjection,
@@ -10,10 +16,10 @@ use bevy::{
 
 use crate::{
     hud::{GamePaused, HudPointerBlock},
-    map::{HoveredCell, cell_center_local, map_half_extent, map_world_size},
+    map::{HoveredCell, MapGridDimensions, cell_center_local, map_half_extent, map_world_size},
 };
 
-/// Маркер ортокамеры, которой управляет [`map_camera_navigate`].
+/// Состояние ортокамеры: сглаживание зума, фокус на точке, якоря для zoom-to-cursor.
 #[derive(Component, Debug)]
 pub struct MapNavigateCamera {
     pub target_scale: f32,
@@ -33,6 +39,7 @@ pub fn map_camera_navigate(
     hud_block: Res<HudPointerBlock>,
     motion: Res<AccumulatedMouseMotion>,
     hovered: Res<HoveredCell>,
+    grid: Res<MapGridDimensions>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut q: Query<
         (
@@ -41,6 +48,7 @@ pub fn map_camera_navigate(
             &Camera,
             &GlobalTransform,
             &mut MapNavigateCamera,
+            &mut PanCamera,
         ),
         With<MapNavigateCamera>,
     >,
@@ -53,9 +61,14 @@ pub fn map_camera_navigate(
     }
     let cursor = window.cursor_position();
 
-    let Ok((mut transform, mut projection, camera, global, mut nav)) = q.single_mut() else {
+    let Ok((mut transform, mut projection, camera, global, mut nav, mut pan)) = q.single_mut()
+    else {
         return;
     };
+
+    if !pan.enabled {
+        return;
+    }
 
     let Projection::Orthographic(ortho) = &mut *projection else {
         return;
@@ -64,33 +77,73 @@ pub fn map_camera_navigate(
     if nav.target_scale <= 0.0 {
         nav.target_scale = ortho.scale;
     }
+    pan.zoom_factor = ortho.scale;
 
-    const PAN_KEYS_SPEED: f32 = 520.0;
-    const MIN_ZOOM: f32 = 0.05;
-    const MAX_ZOOM: f32 = 8.0;
     const ZOOM_VELOCITY_LINE: f32 = 11.0;
     const ZOOM_VELOCITY_PIXEL: f32 = 0.085;
     const ZOOM_INERTIA_DAMPING: f32 = 11.5;
     const ZOOM_SMOOTHING: f32 = 14.0;
     let dt = time.delta_secs();
-    let mut key_pan = Vec2::ZERO;
-    if keys.pressed(KeyCode::KeyW) {
-        key_pan.y += 1.0;
+    let min_z = pan.min_zoom;
+    let max_z = pan.max_zoom;
+
+    // --- WASD (как в Bevy PanCamera: по направлению камеры, для 2D без rotation = оси мира)
+    let mut movement = Vec2::ZERO;
+    if let Some(key) = pan.key_left {
+        if keys.pressed(key) {
+            movement.x -= 1.0;
+        }
     }
-    if keys.pressed(KeyCode::KeyS) {
-        key_pan.y -= 1.0;
+    if let Some(key) = pan.key_right {
+        if keys.pressed(key) {
+            movement.x += 1.0;
+        }
     }
-    if keys.pressed(KeyCode::KeyA) {
-        key_pan.x -= 1.0;
+    if let Some(key) = pan.key_down {
+        if keys.pressed(key) {
+            movement.y -= 1.0;
+        }
     }
-    if keys.pressed(KeyCode::KeyD) {
-        key_pan.x += 1.0;
+    if let Some(key) = pan.key_up {
+        if keys.pressed(key) {
+            movement.y += 1.0;
+        }
     }
-    if !hud_block.0 && key_pan != Vec2::ZERO {
-        let v = key_pan.normalize() * PAN_KEYS_SPEED * dt;
-        transform.translation.x += v.x;
-        transform.translation.y += v.y;
+    if !hud_block.0 && movement != Vec2::ZERO {
+        let right = transform.right();
+        let up = transform.up();
+        let delta =
+            (right * movement.x + up * movement.y).normalize() * pan.pan_speed * dt;
+        transform.translation.x += delta.x;
+        transform.translation.y += delta.y;
         nav.target_position = None;
+    }
+
+    // --- Поворот (опционально; для RTS по умолчанию ключи отключены в setup_camera)
+    if let Some(key) = pan.key_rotate_ccw {
+        if keys.pressed(key) {
+            transform.rotate_z(pan.rotation_speed * dt);
+        }
+    }
+    if let Some(key) = pan.key_rotate_cw {
+        if keys.pressed(key) {
+            transform.rotate_z(-pan.rotation_speed * dt);
+        }
+    }
+
+    // --- Зум с клавиш +/- (масштаб через инерцию, как колесо)
+    if !hud_block.0 {
+        let key_boost = (pan.zoom_speed / 0.1).max(0.01) * 180.0 * dt;
+        if let Some(key) = pan.key_zoom_in {
+            if keys.pressed(key) {
+                nav.zoom_velocity += key_boost;
+            }
+        }
+        if let Some(key) = pan.key_zoom_out {
+            if keys.pressed(key) {
+                nav.zoom_velocity -= key_boost;
+            }
+        }
     }
 
     const ZOOM_LINE: f32 = 1.12;
@@ -116,20 +169,26 @@ pub fn map_camera_navigate(
     if !hud_block.0 && scroll_y.abs() >= f32::EPSILON {
         nav.zoom_anchor_viewport =
             cursor.unwrap_or_else(|| Vec2::new(window.width() * 0.5, window.height() * 0.5));
-        nav.zoom_anchor_world = hovered.0.map(cell_center_local).or_else(|| {
-            camera
-                .viewport_to_world_2d(global, nav.zoom_anchor_viewport)
-                .ok()
-        });
+        nav.zoom_anchor_world = hovered
+            .0
+            .map(|c| cell_center_local(c, &grid))
+            .or_else(|| {
+                camera
+                    .viewport_to_world_2d(global, nav.zoom_anchor_viewport)
+                    .ok()
+            });
+        let scroll_gain = (pan.zoom_speed / 0.1).max(0.01);
         nav.zoom_velocity += match scroll.unit {
-            MouseScrollUnit::Line => scroll_y.clamp(-8.0, 8.0) * ZOOM_VELOCITY_LINE,
-            MouseScrollUnit::Pixel => scroll_y.clamp(-160.0, 160.0) * ZOOM_VELOCITY_PIXEL,
+            MouseScrollUnit::Line => scroll_y.clamp(-8.0, 8.0) * ZOOM_VELOCITY_LINE * scroll_gain,
+            MouseScrollUnit::Pixel => {
+                scroll_y.clamp(-160.0, 160.0) * ZOOM_VELOCITY_PIXEL * scroll_gain
+            }
         };
     }
 
     if nav.zoom_velocity.abs() > 0.001 {
         let target_factor = ZOOM_LINE.powf((-nav.zoom_velocity * dt).clamp(-0.65, 0.65));
-        nav.target_scale = (nav.target_scale * target_factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        nav.target_scale = (nav.target_scale * target_factor).clamp(min_z, max_z);
         nav.zoom_velocity *= (-ZOOM_INERTIA_DAMPING * dt).exp();
     } else {
         nav.zoom_velocity = 0.0;
@@ -144,17 +203,19 @@ pub fn map_camera_navigate(
             anchor
         } else {
             let Ok(world_before) = camera.viewport_to_world_2d(global, zoom_anchor) else {
-                ortho.scale = new_scale;
-                clamp_camera_to_map(&mut transform.translation, ortho);
+                ortho.scale = new_scale.clamp(min_z, max_z);
+                pan.zoom_factor = ortho.scale;
+                clamp_camera_to_map(&mut transform.translation, ortho, &grid);
                 return;
             };
             world_before
         };
 
-        ortho.scale = new_scale.clamp(MIN_ZOOM, MAX_ZOOM);
+        ortho.scale = new_scale.clamp(min_z, max_z);
+        pan.zoom_factor = ortho.scale;
 
         let Ok(world_after) = camera.viewport_to_world_2d(global, zoom_anchor) else {
-            clamp_camera_to_map(&mut transform.translation, ortho);
+            clamp_camera_to_map(&mut transform.translation, ortho, &grid);
             return;
         };
 
@@ -169,12 +230,16 @@ pub fn map_camera_navigate(
         transform.translation.y += (target_position.y - transform.translation.y) * focus_t;
     }
 
-    clamp_camera_to_map(&mut transform.translation, ortho);
+    clamp_camera_to_map(&mut transform.translation, ortho, &grid);
 }
 
-fn clamp_camera_to_map(translation: &mut Vec3, ortho: &OrthographicProjection) {
-    let half_map = map_half_extent();
-    let map_size = map_world_size();
+fn clamp_camera_to_map(
+    translation: &mut Vec3,
+    ortho: &OrthographicProjection,
+    grid: &MapGridDimensions,
+) {
+    let half_map = map_half_extent(grid);
+    let map_size = map_world_size(grid);
     let vw = map_size.x * ortho.scale;
     let vh = map_size.y * ortho.scale;
     let hw = vw * 0.5;

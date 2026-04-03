@@ -10,13 +10,13 @@ use super::*;
 use crate::faction_ai::{DescriptionAiRuntime, description_cache_key_for_actor};
 use crate::farming::{CROP_MAX_STAGE, CropPlot, NpcFarmingTask, NpcFarmingTaskKind};
 use crate::inventory::WorldItemAssets;
-use crate::map::{HoveredCell, TileMap, cell_center_local};
+use crate::map::{HoveredCell, MapGridDimensions, TileMap, cell_center_local};
 use crate::map_camera::MapNavigateCamera;
 use crate::navigation::{
     ManualMoveOrder, NpcNavTarget, NpcWaypointPath, can_npc_move_to_cell,
 };
 use crate::npcs::{
-    CanSwim, MapCell, Npc, NpcMotionGoal, NpcWorldItemDrop, NpcWorldItemDropPhase,
+    CanSwim, MapCell, Npc, NpcAssets, NpcMotionGoal, NpcWorldItemDrop, NpcWorldItemDropPhase,
     NPC_WORLD_DROP_THROW_SECS,
 };
 use crate::resources::PlayerId;
@@ -41,8 +41,9 @@ fn start_npc_drop_on_map(
     stack: crate::inventory::ItemStack,
     drop_cell: IVec2,
     npc_cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
-    let drop_pos = cell_center_local(drop_cell);
+    let drop_pos = cell_center_local(drop_cell, grid);
     if drop_cell == npc_cell {
         commands.entity(actor).insert(NpcWorldItemDrop {
             stack,
@@ -72,13 +73,14 @@ fn start_npc_drop_on_map(
         commands
             .entity(actor)
             .remove::<NpcWaypointPath>()
+            .remove::<crate::navigation::NpcNavPathPolicy>()
             .remove::<Pathfind>()
             .remove::<NextPos>();
     }
 }
 
 fn npc_can_start_campfire(kind: crate::npcs::NpcKind) -> bool {
-    matches!(kind, crate::npcs::NpcKind::Pawn)
+    matches!(kind, crate::npcs::NpcKind::Settler)
         || kind.faction_kind() == crate::resources::FactionKind::Orc
 }
 
@@ -105,6 +107,7 @@ pub fn select_actor_on_click(
     mut selected_actor: ResMut<SelectedActor>,
     mut selected_building: ResMut<crate::buildings::SelectedBuilding>,
     mut selected_gold_mine: ResMut<SelectedGoldMine>,
+    grid: Res<MapGridDimensions>,
     ui_blockers: Query<&Interaction, With<UiPointerBlocker>>,
     npcs: Query<(Entity, &crate::npcs::MapCell), With<Npc>>,
     animals: Query<(Entity, &Transform), (With<Animal>, Without<Npc>)>,
@@ -129,7 +132,7 @@ pub fn select_actor_on_click(
         return;
     };
 
-    let hovered_world = crate::map::cell_center_local(cell);
+    let hovered_world = crate::map::cell_center_local(cell, &grid);
     let crop_hit = crops.iter().any(|crop| crop.cell == cell);
     if crop_hit {
         return;
@@ -140,7 +143,9 @@ pub fn select_actor_on_click(
         .map(|(entity, _)| entity);
     let animal_hit = animals
         .iter()
-        .filter(|(_, tf)| crate::map::world_pos_to_cell(tf.translation.truncate()) == Some(cell))
+        .filter(|(_, tf)| {
+            crate::map::world_pos_to_cell(tf.translation.truncate(), &grid) == Some(cell)
+        })
         .min_by(|(_, a), (_, b)| {
             hovered_world
                 .distance_squared(a.translation.truncate())
@@ -260,7 +265,7 @@ pub fn open_npc_context_menu_on_crop_click(
     };
     if !matches!(
         kind,
-        crate::npcs::NpcKind::Pawn | crate::npcs::NpcKind::Goblin
+        crate::npcs::NpcKind::Settler | crate::npcs::NpcKind::Goblin
     ) {
         return;
     }
@@ -298,27 +303,25 @@ pub fn open_npc_context_menu_on_crop_click(
 
 pub fn dismiss_npc_context_menu_on_world_click(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    hud_block: Res<HudPointerBlock>,
     mut context_menu: ResMut<NpcContextMenuState>,
 ) {
     if !context_menu.open {
         return;
     }
-    if mouse_buttons.just_pressed(MouseButton::Right) {
-        *context_menu = NpcContextMenuState::default();
-        return;
-    }
-    if mouse_buttons.just_pressed(MouseButton::Left) && !hud_block.0 {
+    // MenuPopup handles auto-close on outside click, but we still need to reset the state
+    // when user clicks elsewhere on the world or presses right-click
+    if mouse_buttons.just_pressed(MouseButton::Right)
+        || mouse_buttons.just_pressed(MouseButton::Left)
+    {
         *context_menu = NpcContextMenuState::default();
     }
 }
 
 pub fn sync_npc_context_menu(
-    windows: Query<&Window, With<PrimaryWindow>>,
     selected_actor: Res<SelectedActor>,
     context_menu: Res<NpcContextMenuState>,
     mut visibility_q: ParamSet<(
-        Query<(&mut Node, &mut Visibility), With<NpcContextMenuRoot>>,
+        Query<&mut Visibility, With<NpcContextMenuRoot>>,
         Query<&mut Visibility, With<NpcContextMenuCampfireButton>>,
         Query<
             &mut Visibility,
@@ -332,71 +335,20 @@ pub fn sync_npc_context_menu(
     names: Query<&Name>,
     crops: Query<&CropPlot>,
 ) {
-    {
-        let mut root = visibility_q.p0();
-        let Ok((mut node, mut visibility)) = root.single_mut() else {
-            return;
-        };
-        let valid_actor = context_menu
-            .actor
-            .zip(selected_actor.0)
-            .is_some_and(|(menu_actor, selected)| menu_actor == selected);
-        if !context_menu.open || context_menu.cell.is_none() || !valid_actor {
-            node.display = Display::None;
-            *visibility = Visibility::Hidden;
-            return;
-        }
-
-        let Ok(window) = windows.single() else {
-            node.display = Display::None;
-            *visibility = Visibility::Hidden;
-            return;
-        };
-
-        // Интеллектуальное позиционирование: выбираем лучшую позицию из 4 вариантов
-        // чтобы меню не обрезалось за границами окна
-        let menu_size = Vec2::new(220.0, 92.0);
-        let pos = context_menu.screen_pos;
-        let margin = 8.0;
-
-        // Попробуем 4 позиции по приоритету:
-        // 1. Bottom-right (стандартная)
-        // 2. Top-right (если нет места внизу)
-        // 3. Bottom-left (если нет места справа)
-        // 4. Top-left (если нет места справа внизу)
-        let candidates = [
-            (pos.x + margin, pos.y + margin),
-            (pos.x + margin, pos.y - menu_size.y - margin),
-            (pos.x - menu_size.x - margin, pos.y + margin),
-            (pos.x - menu_size.x - margin, pos.y - menu_size.y - margin),
-        ];
-
-        let (left, top) = candidates
-            .iter()
-            .find_map(|&(x, y)| {
-                // Проверяем подходит ли эта позиция в окно
-                if x >= margin &&
-                   (x + menu_size.x + margin) <= window.width() &&
-                   y >= margin &&
-                   (y + menu_size.y + margin) <= window.height() {
-                    Some((x, y))
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_else(|| {
-                // Если ничего не подходит, используем clamping
-                (
-                    pos.x.clamp(margin, (window.width() - menu_size.x - margin).max(margin)),
-                    pos.y.clamp(margin, (window.height() - menu_size.y - margin).max(margin)),
-                )
-            });
-
-        node.left = Val::Px(left);
-        node.top = Val::Px(top);
-        node.display = Display::Flex;
-        *visibility = Visibility::Inherited;
+    let mut root = visibility_q.p0();
+    let Ok(mut visibility) = root.single_mut() else {
+        return;
+    };
+    let valid_actor = context_menu
+        .actor
+        .zip(selected_actor.0)
+        .is_some_and(|(menu_actor, selected)| menu_actor == selected);
+    if !context_menu.open || context_menu.cell.is_none() || !valid_actor {
+        *visibility = Visibility::Hidden;
+        return;
     }
+
+    *visibility = Visibility::Inherited;
 
     if let Ok(mut title) = title_q.single_mut() {
         let actor_name = context_menu
@@ -475,7 +427,7 @@ pub fn handle_npc_context_menu_buttons(
             continue;
         }
         let intent_kind = match kind {
-            crate::npcs::NpcKind::Pawn => NpcUtilityIntentKind::Farm,
+            crate::npcs::NpcKind::Settler => NpcUtilityIntentKind::Farm,
             crate::npcs::NpcKind::Goblin => NpcUtilityIntentKind::WorkEconomy,
             _ => continue,
         };
@@ -546,7 +498,6 @@ pub fn update_actor_panel_root(
 
 pub fn clamp_actor_panel_tab(
     selected: Res<SelectedActor>,
-    dev_mode: Res<DeveloperMode>,
     npc_q: Query<(), With<Npc>>,
     animal_q: Query<(), With<Animal>>,
     mut state: ResMut<ActorPanelState>,
@@ -558,9 +509,6 @@ pub fn clamp_actor_panel_tab(
         state.tab = ActorPanelTab::Relations;
     }
     if !is_npc && matches!(state.tab, ActorPanelTab::Schedule) {
-        state.tab = ActorPanelTab::Relations;
-    }
-    if !is_npc && matches!(state.tab, ActorPanelTab::Overview) && dev_mode.0 {
         state.tab = ActorPanelTab::Relations;
     }
 }
@@ -922,26 +870,60 @@ fn item_kind_to_image_node(
 }
 
 /// Аватар для превью панели персонажа (HUD и UI-kit).
-pub fn actor_preview_image_for_npc_kind(ui_assets: &UiAssets, kind: crate::npcs::NpcKind) -> ImageNode {
+/// Для орков — первый кадр спрайтшита из [`NpcAssets`], для людей — готовые PNG в `ui/avatars/`.
+pub fn actor_preview_image_for_npc_kind(
+    ui_assets: &UiAssets,
+    npc_assets: &NpcAssets,
+    kind: crate::npcs::NpcKind,
+) -> ImageNode {
     use crate::npcs::NpcKind;
     match kind {
         NpcKind::Archer => ImageNode::new(ui_assets.actor_avatar_archer.clone()),
         NpcKind::Lancer => ImageNode::new(ui_assets.actor_avatar_lancer.clone()),
         NpcKind::Monk => ImageNode::new(ui_assets.actor_avatar_monk.clone()),
-        NpcKind::Pawn | NpcKind::Settler => ImageNode::new(ui_assets.actor_avatar_pawn.clone()),
+        NpcKind::Settler => ImageNode::new(ui_assets.actor_avatar_pawn.clone()),
         NpcKind::Warrior => ImageNode::new(ui_assets.actor_avatar_warrior.clone()),
-        NpcKind::Goblin | NpcKind::Barrel | NpcKind::Tnt | NpcKind::Torch => {
-            ImageNode::new(ui_assets.actor_avatar_warrior.clone())
-        }
+        NpcKind::Goblin => ImageNode::from_atlas_image(
+            npc_assets.goblin.idle_image.clone(),
+            TextureAtlas {
+                layout: npc_assets.goblin.idle_layout.clone(),
+                index: 0,
+            },
+        ),
+        NpcKind::Barrel => ImageNode::from_atlas_image(
+            npc_assets.barrel.image.clone(),
+            TextureAtlas {
+                layout: npc_assets.barrel.layout.clone(),
+                index: 0,
+            },
+        ),
+        NpcKind::Tnt => ImageNode::from_atlas_image(
+            npc_assets.tnt.idle_image.clone(),
+            TextureAtlas {
+                layout: npc_assets.tnt.idle_layout.clone(),
+                index: 0,
+            },
+        ),
+        NpcKind::Torch => ImageNode::from_atlas_image(
+            npc_assets.torch.idle_image.clone(),
+            TextureAtlas {
+                layout: npc_assets.torch.idle_layout.clone(),
+                index: 0,
+            },
+        ),
     }
 }
 
 pub fn update_actor_panel_preview(
     selected: Res<SelectedActor>,
     ui_assets: Res<UiAssets>,
+    npc_assets: Res<NpcAssets>,
     npc_kinds: Query<&crate::npcs::NpcKind, With<Npc>>,
     sprites: Query<&Sprite>,
-    mut preview_q: Query<(&mut ImageNode, &mut Visibility), With<ActorPreviewImage>>,
+    mut preview_q: Query<
+        (&mut ImageNode, &mut Visibility),
+        (With<ActorPreviewImage>, Without<UiKitTestOwned>),
+    >,
 ) {
     let Ok((mut image_node, mut visibility)) = preview_q.single_mut() else {
         return;
@@ -949,7 +931,11 @@ pub fn update_actor_panel_preview(
 
     let preview_image = selected.0.and_then(|entity| {
         if let Ok(kind) = npc_kinds.get(entity) {
-            Some(actor_preview_image_for_npc_kind(&ui_assets, *kind))
+            Some(actor_preview_image_for_npc_kind(
+                &ui_assets,
+                &npc_assets,
+                *kind,
+            ))
         } else {
             let sprite = sprites.get(entity).ok()?;
             if sprite.image == Handle::default() {
@@ -959,7 +945,7 @@ pub fn update_actor_panel_preview(
                     sprite.image.clone(),
                     TextureAtlas {
                         layout: atlas.layout.clone(),
-                        index: 0,
+                        index: atlas.index,
                     },
                 ))
             } else {
@@ -1017,7 +1003,10 @@ pub fn release_actor_inventory_drag(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     selected: Res<SelectedActor>,
     mut drag: ResMut<ActorInventoryDragState>,
-    mut inventories: Query<&mut Inventory, With<Npc>>,
+    mut npc_q: ParamSet<(
+        Query<&mut Inventory, With<Npc>>,
+        Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
+    )>,
     mut commands: Commands,
     trade_modal: Res<TradeModalState>,
     placement: Res<ConstructionPlacementState>,
@@ -1026,10 +1015,10 @@ pub fn release_actor_inventory_drag(
     dev_mode: Res<DeveloperMode>,
     local_player: Res<LocalPlayerId>,
     tilemap: Res<TileMap>,
+    grid: Res<MapGridDimensions>,
     occupancy: Res<MoverOccupancy>,
     ui_blockers: Query<&Interaction, With<UiPointerBlocker>>,
     buttons: Query<(&Interaction, &ActorInventorySlotButton), With<Button>>,
-    npcs: Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
 ) {
     if !mouse_buttons.just_released(MouseButton::Left) {
         return;
@@ -1041,6 +1030,10 @@ pub fn release_actor_inventory_drag(
         drag.dragged = Some(dragged);
         return;
     };
+    let drop_ctx = npc_q.p1().get(actor).ok().map(|(_e, owner, map_cell, can_swim)| {
+        (owner.0, map_cell.0, can_swim.is_some())
+    });
+    let mut inventories = npc_q.p0();
     let Ok(mut inventory) = inventories.get_mut(actor) else {
         drag.dragged = Some(dragged);
         return;
@@ -1069,16 +1062,17 @@ pub fn release_actor_inventory_drag(
         && placement.selected_kind.is_none()
         && !context_menu.open
         && let Some(drop_cell) = hovered.0
-        && let Ok((_e, owner, map_cell, can_swim)) = npcs.get(actor)
-        && (owner.0 == local_player.0 || dev_mode.0)
-        && can_npc_move_to_cell(&tilemap, &occupancy, drop_cell, can_swim.is_some())
+        && let Some((owner_id, npc_cell, can_swim)) = drop_ctx
+        && (owner_id == local_player.0 || dev_mode.0)
+        && can_npc_move_to_cell(&tilemap, &occupancy, drop_cell, can_swim)
     {
         start_npc_drop_on_map(
             &mut commands,
             actor,
             dragged.stack,
             drop_cell,
-            map_cell.0,
+            npc_cell,
+            &grid,
         );
         return;
     }
@@ -1206,38 +1200,62 @@ pub fn handle_actor_focus_camera_button(
 pub fn sync_actor_panel_body_visibility(
     state: Res<ActorPanelState>,
     mut vis_q: ParamSet<(
-        Query<&mut Visibility, With<ActorOverviewRoot>>,
-        Query<&mut Visibility, With<ActorInventoryRoot>>,
-        Query<&mut Visibility, With<ActorRelationsRoot>>,
-        Query<&mut Visibility, With<ActorScheduleRoot>>,
+        Query<(&mut Visibility, &mut Node), With<ActorOverviewRoot>>,
+        Query<(&mut Visibility, &mut Node), With<ActorInventoryRoot>>,
+        Query<(&mut Visibility, &mut Node), With<ActorRelationsRoot>>,
+        Query<(&mut Visibility, &mut Node), With<ActorScheduleRoot>>,
     )>,
 ) {
-    if let Ok(mut overview_vis) = vis_q.p0().single_mut() {
-        *overview_vis = if matches!(state.tab, ActorPanelTab::Overview) {
+    if let Ok((mut overview_vis, mut node)) = vis_q.p0().single_mut() {
+        let active = matches!(state.tab, ActorPanelTab::Overview);
+        *overview_vis = if active {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        node.display = if active {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
-    if let Ok(mut inventory_vis) = vis_q.p1().single_mut() {
-        *inventory_vis = if matches!(state.tab, ActorPanelTab::Inventory) {
+    if let Ok((mut inventory_vis, mut node)) = vis_q.p1().single_mut() {
+        let active = matches!(state.tab, ActorPanelTab::Inventory);
+        *inventory_vis = if active {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        node.display = if active {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
-    if let Ok(mut relations_vis) = vis_q.p2().single_mut() {
-        *relations_vis = if matches!(state.tab, ActorPanelTab::Relations) {
+    if let Ok((mut relations_vis, mut node)) = vis_q.p2().single_mut() {
+        let active = matches!(state.tab, ActorPanelTab::Relations);
+        *relations_vis = if active {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        node.display = if active {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
-    if let Ok(mut schedule_vis) = vis_q.p3().single_mut() {
-        *schedule_vis = if matches!(state.tab, ActorPanelTab::Schedule) {
+    if let Ok((mut schedule_vis, mut node)) = vis_q.p3().single_mut() {
+        let active = matches!(state.tab, ActorPanelTab::Schedule);
+        *schedule_vis = if active {
             Visibility::Inherited
         } else {
             Visibility::Hidden
+        };
+        node.display = if active {
+            Display::Flex
+        } else {
+            Display::None
         };
     }
 }
@@ -1468,5 +1486,51 @@ pub fn open_relation_edit_modal(
             target: *target,
         });
         modal.draft = current.to_string();
+    }
+}
+
+/// Демо-инвентарь на экране UI-kit (вкладка Inventory), без сущности NPC.
+pub fn sync_ui_kit_demo_inventory_slots(
+    state: Res<ActorPanelState>,
+    item_assets: Res<WorldItemAssets>,
+    mut text_queries: ParamSet<(
+        Query<(&ActorInventorySlotText, &mut Text)>,
+        Query<&mut Text, With<ActorInventoryText>>,
+    )>,
+    mut icons: Query<(&ActorInventorySlotIcon, &mut ImageNode, &mut Visibility)>,
+) {
+    if state.tab != ActorPanelTab::Inventory {
+        return;
+    }
+    if let Ok(mut header) = text_queries.p1().single_mut() {
+        **header = "Equipped: Sword (demo)   Slots: 2/12".to_string();
+    }
+    use crate::inventory::{ItemKind, ItemStack};
+    const SLOT_COUNT: usize = 12;
+    let demos: [(usize, ItemStack); 2] = [
+        (0, ItemStack::new(ItemKind::Sword, 1)),
+        (1, ItemStack::new(ItemKind::Food, 12)),
+    ];
+    for slot_idx in 0..SLOT_COUNT {
+        let stack = demos.iter().find(|(i, _)| *i == slot_idx).map(|(_, s)| *s);
+        for (m, mut t) in text_queries.p0().iter_mut() {
+            if m.0 != slot_idx {
+                continue;
+            }
+            **t = stack
+                .map(|s| format!("{}\nx{}", s.kind.label(), s.amount))
+                .unwrap_or_else(|| "Empty".to_string());
+        }
+        for (m, mut img, mut vis) in &mut icons {
+            if m.0 != slot_idx {
+                continue;
+            }
+            if let Some(s) = stack {
+                *img = item_kind_to_image_node(s.kind, &item_assets);
+                *vis = Visibility::Inherited;
+            } else {
+                *vis = Visibility::Hidden;
+            }
+        }
     }
 }

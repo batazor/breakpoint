@@ -7,7 +7,8 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use crate::{
     gatherables::{StoneSource, StoneSourceKind},
     map::{
-        CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, YSort, cell_center_local,
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, YSort,
+        cell_center_local,
     },
     map_procgen::MapGenConfig,
     save_game::PlayingFromSave,
@@ -69,6 +70,7 @@ pub fn setup_rocks(
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
     from_save: Res<PlayingFromSave>,
+    grid: Res<MapGridDimensions>,
 ) {
     let assets = RockAssets {
         images: [
@@ -119,7 +121,7 @@ pub fn setup_rocks(
         if selected >= rock_count {
             break;
         }
-        spawn_rock(&mut commands, map_root.0, &balance, &mut rng, cell, slot);
+        spawn_rock(&mut commands, map_root.0, &balance, &mut rng, cell, slot, &grid);
     }
 }
 
@@ -151,6 +153,7 @@ fn spawn_rock(
     rng: &mut StdRng,
     cell: IVec2,
     slot: usize,
+    grid: &MapGridDimensions,
 ) {
     let variant = match rng.random_range(0..4) {
         0 => RockVariant::Rock1,
@@ -163,7 +166,7 @@ fn spawn_rock(
         0 => Vec2::new(-CELL_SIZE.x * 0.14, -CELL_SIZE.y * 0.06),
         _ => Vec2::new(CELL_SIZE.x * 0.15, CELL_SIZE.y * 0.07),
     };
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + slot_offset
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.08..=CELL_SIZE.x * 0.08),

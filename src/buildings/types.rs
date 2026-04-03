@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use strum::EnumMessage;
 use strum_macros::{EnumIter, EnumMessage};
 
-use crate::map::{CELL_SIZE, cell_center_local};
+use crate::map::{CELL_SIZE, MapGridDimensions, cell_center_local};
 use crate::resources::{FactionKind, PlayerId, Stockpile};
 
 use super::constants::*;
@@ -394,8 +394,8 @@ impl BuildingFootprint {
             .flat_map(move |dy| (0..size.x as i32).map(move |dx| origin + IVec2::new(dx, dy)))
     }
 
-    pub fn center_world(self) -> Vec2 {
-        let min = cell_center_local(self.origin) - CELL_SIZE * 0.5;
+    pub fn center_world(self, grid: &MapGridDimensions) -> Vec2 {
+        let min = cell_center_local(self.origin, grid) - CELL_SIZE * 0.5;
         min + self.size.as_vec2() * CELL_SIZE * 0.5
     }
 }

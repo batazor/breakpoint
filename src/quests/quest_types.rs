@@ -1,5 +1,7 @@
+use std::collections::HashSet;
+
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::buildings::BuildingKind;
 use crate::resources::Stockpile;
@@ -12,8 +14,8 @@ pub const QUEST_BUTTON_IDLE: Color = Color::srgba(0.42, 0.32, 0.16, 0.98);
 pub const QUEST_BUTTON_HOVER: Color = Color::srgba(0.58, 0.44, 0.22, 0.98);
 pub const QUEST_BUTTON_DECLINE_IDLE: Color = Color::srgba(0.28, 0.24, 0.20, 0.98);
 pub const QUEST_BUTTON_DECLINE_HOVER: Color = Color::srgba(0.38, 0.32, 0.28, 0.98);
-pub const QUEST_DECORATION_DEFAULT_SCALE: f32 = 0.72;
-pub const QUEST_DECORATION_TRANSLATION: Vec3 = Vec3::new(-270.0, 110.0, 25.0);
+pub const QUEST_PROGRESS_BAR_BG: Color = Color::srgba(0.12, 0.11, 0.09, 0.95);
+pub const QUEST_PROGRESS_BAR_FILL_DEFAULT: Color = Color::srgba(0.42, 0.62, 0.38, 0.98);
 
 // --- Enums ---
 
@@ -25,6 +27,19 @@ pub enum QuestId {
     PetCat,
     GatherDailyFood,
     FirstUpgrade,
+}
+
+impl QuestId {
+    pub fn display_title(self) -> &'static str {
+        match self {
+            QuestId::BuildCampfire => "Развести костёр",
+            QuestId::BuildTent => "Собрать палатку",
+            QuestId::BuildBed => "Сделать кровать",
+            QuestId::PetCat => "Погладить кота",
+            QuestId::GatherDailyFood => "Собрать еду на день",
+            QuestId::FirstUpgrade => "Первое улучшение",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +94,35 @@ pub struct CompletedQuest {
     pub title: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeclinedQuest {
+    pub id: QuestId,
+    pub title: String,
+}
+
+fn deserialize_declined_compat<'de, D>(deserializer: D) -> Result<Vec<DeclinedQuest>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum DeclinedRow {
+        Legacy(QuestId),
+        Full(DeclinedQuest),
+    }
+    let raw = Vec::<DeclinedRow>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|row| match row {
+            DeclinedRow::Legacy(id) => DeclinedQuest {
+                id,
+                title: id.display_title().to_string(),
+            },
+            DeclinedRow::Full(d) => d,
+        })
+        .collect())
+}
+
 // --- Resources ---
 
 #[derive(Resource, Clone, Debug, Default, Serialize, Deserialize)]
@@ -86,12 +130,32 @@ pub struct QuestJournal {
     pub offered: Option<QuestEntry>,
     pub active: Vec<QuestEntry>,
     pub completed: Vec<CompletedQuest>,
-    pub declined: Vec<QuestId>,
+    #[serde(default, deserialize_with = "deserialize_declined_compat")]
+    pub declined: Vec<DeclinedQuest>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 pub struct CatPetStatus {
-    pub petted: bool,
+    #[serde(default)]
+    pub satisfied_owners: HashSet<u32>,
+}
+
+impl Default for CatPetStatus {
+    fn default() -> Self {
+        Self {
+            satisfied_owners: HashSet::new(),
+        }
+    }
+}
+
+impl CatPetStatus {
+    pub fn mark_cat_interaction(&mut self, owner_player_id: u32) {
+        self.satisfied_owners.insert(owner_player_id);
+    }
+
+    pub fn has_pet_cat_for(&self, owner_player_id: u32) -> bool {
+        self.satisfied_owners.contains(&owner_player_id)
+    }
 }
 
 impl QuestJournal {
@@ -99,7 +163,7 @@ impl QuestJournal {
         self.offered.as_ref().is_some_and(|quest| quest.id == id)
             || self.active.iter().any(|quest| quest.id == id)
             || self.completed.iter().any(|quest| quest.id == id)
-            || self.declined.contains(&id)
+            || self.declined.iter().any(|quest| quest.id == id)
     }
 }
 
@@ -107,6 +171,18 @@ impl QuestJournal {
 
 #[derive(Component)]
 pub struct QuestHudRoot;
+
+/// Блок предложения квеста (принять / отказаться) — скрывается после выбора.
+#[derive(Component)]
+pub struct QuestOfferPanel;
+
+/// Прокручиваемый список статусов квестов.
+#[derive(Component)]
+pub struct QuestJournalListText;
+
+/// Строка с кнопкой dev «выполнить» для активного квеста.
+#[derive(Component)]
+pub struct QuestDevButtonRow;
 
 #[derive(Component)]
 pub struct QuestPanelTitle;
@@ -120,14 +196,19 @@ pub struct QuestActionRow;
 #[derive(Component)]
 pub struct QuestSuggestionText;
 
+/// Кнопки в блоке предложения (принять / отказаться / скрытый dev).
+#[derive(Component)]
+pub struct QuestOfferActionButton;
+
 #[derive(Component)]
 pub struct QuestActionButton(pub QuestButtonAction);
 
+/// Слот Lottie в панели квестов (виден, когда у текущего фокусного квеста задан `decoration_lottie`).
 #[derive(Component)]
-pub struct QuestDecoration;
+pub struct QuestHudLottieSlot;
 
-#[derive(Component, Clone, PartialEq, Eq)]
-pub struct QuestDecorationPath(pub String);
+#[derive(Component)]
+pub struct QuestHudUiLottie;
 
 // --- Messages ---
 
@@ -143,4 +224,32 @@ pub struct QuestOfferRequested {
 pub enum QuestButtonAction {
     Accept,
     Decline,
+    /// Дев-режим в сценарии Quests: завершить активный квест с наградой.
+    DevComplete(QuestId),
 }
+
+/// Корень строк прогресса по активным квестам (динамические дочерние узлы).
+#[derive(Component)]
+pub struct QuestActiveRowsRoot;
+
+#[derive(Component)]
+pub struct QuestOfferProgressBlock;
+
+#[derive(Component)]
+pub struct QuestOfferProgressLine;
+
+#[derive(Component)]
+pub struct QuestOfferProgressBarFill;
+
+#[derive(Component)]
+pub struct QuestActivePanel;
+
+/// Корневая нода карточки активного квеста (дочерний узел `QuestActiveRowsRoot`).
+#[derive(Component)]
+pub struct QuestActiveRowRoot;
+
+#[derive(Component, Clone, Copy)]
+pub struct QuestActiveProgressText(pub QuestId);
+
+#[derive(Component, Clone, Copy)]
+pub struct QuestActiveProgressFillTag(pub QuestId);

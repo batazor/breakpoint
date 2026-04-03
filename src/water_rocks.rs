@@ -6,7 +6,10 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{
     gatherables::{StoneSource, StoneSourceKind},
-    map::{CELL_SIZE, MapRootEntity, TileKind, TileMap, WorldSeedCandidates, cell_center_local},
+    map::{
+        CELL_SIZE, MapGridDimensions, MapRootEntity, TileKind, TileMap, WorldSeedCandidates,
+        cell_center_local,
+    },
     map_procgen::MapGenConfig,
 };
 
@@ -75,6 +78,7 @@ pub fn setup_water_rocks(
     map_root: Res<MapRootEntity>,
     map_gen: Res<MapGenConfig>,
     balance: Res<GameBalance>,
+    grid: Res<MapGridDimensions>,
 ) {
     commands.insert_resource(WaterRockAssets {
         images: [
@@ -111,7 +115,7 @@ pub fn setup_water_rocks(
     let count = desired.max(WATER_ROCK_MIN_COUNT).min(candidates.len());
 
     for (_, cell) in candidates.into_iter().take(count) {
-        spawn_water_rock(&mut commands, map_root.0, &balance, &mut rng, cell);
+        spawn_water_rock(&mut commands, map_root.0, &balance, &mut rng, cell, &grid);
     }
 }
 
@@ -121,6 +125,7 @@ fn spawn_water_rock(
     balance: &GameBalance,
     rng: &mut StdRng,
     cell: IVec2,
+    grid: &MapGridDimensions,
 ) {
     let variant = match rng.random_range(0..4) {
         0 => WaterRockVariant::Rock1,
@@ -130,7 +135,7 @@ fn spawn_water_rock(
     };
     let frame = rng.random_range(0..WATER_ROCK_FRAMES);
     let stone_left = rng.random_range(balance.water_rock.stone_min..=balance.water_rock.stone_max);
-    let translation = cell_center_local(cell)
+    let translation = cell_center_local(cell, grid)
         + Vec2::new(
             rng.random_range(-CELL_SIZE.x * 0.16..=CELL_SIZE.x * 0.16),
             rng.random_range(-CELL_SIZE.y * 0.12..=CELL_SIZE.y * 0.08),

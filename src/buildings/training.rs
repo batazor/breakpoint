@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use game_types::{GameBalance, Vision};
 
 use crate::{
+    map::MapGridDimensions,
     npcs::{MapCell, Npc, NpcKind, NpcSkills},
     resources::PlayerId,
 };
@@ -67,6 +68,7 @@ fn military_training_capacity(level: u8) -> usize {
 }
 
 pub fn assign_archers_to_archery_ranges(
+    grid: Res<MapGridDimensions>,
     archery_q: Query<
         (Entity, &PlayerId, &BuildingFootprint, &BuildingLevel),
         (
@@ -93,7 +95,7 @@ pub fn assign_archers_to_archery_ranges(
             (
                 entity,
                 *owner,
-                footprint.center_world(),
+                footprint.center_world(&grid),
                 military_training_capacity(level.0),
             )
         })
@@ -104,7 +106,7 @@ pub fn assign_archers_to_archery_ranges(
             continue;
         }
 
-        let from = crate::map::cell_center_local(npc_cell.0);
+        let from = crate::map::cell_center_local(npc_cell.0, &grid);
         let best = slots
             .iter_mut()
             .filter(|(_, building_owner, _, remaining)| *building_owner == *owner && *remaining > 0)
@@ -132,6 +134,7 @@ pub fn assign_archers_to_archery_ranges(
 }
 
 pub fn assign_barracks_units(
+    grid: Res<MapGridDimensions>,
     barracks_q: Query<
         (Entity, &PlayerId, &BuildingFootprint, &BuildingLevel),
         (
@@ -158,7 +161,7 @@ pub fn assign_barracks_units(
             (
                 entity,
                 *owner,
-                footprint.center_world(),
+                footprint.center_world(&grid),
                 military_training_capacity(level.0),
             )
         })
@@ -169,7 +172,7 @@ pub fn assign_barracks_units(
             continue;
         }
 
-        let from = crate::map::cell_center_local(npc_cell.0);
+        let from = crate::map::cell_center_local(npc_cell.0, &grid);
         let best = slots
             .iter_mut()
             .filter(|(_, barracks_owner, _, remaining)| *barracks_owner == *owner && *remaining > 0)

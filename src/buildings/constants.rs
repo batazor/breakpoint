@@ -36,9 +36,11 @@ pub(crate) const MONASTERY_CAPACITY: u8 = 3;
 pub(crate) const TOWER_GARRISON_CAPACITY: u8 = 1;
 pub(crate) const TOWER_VISION_MULTIPLIER: f32 = 2.5;
 pub(crate) const BUILDING_PANEL_WIDTH: f32 = 340.0;
-/// Единый размер иконки ресурса в плашке стоимости апгрейда (все строки одной высоты).
+/// Размер иконки ресурса в плашке стоимости апгрейда (еда/дерево/камень).
 pub(crate) const BUILDING_COST_ICON_SIZE: f32 = 28.0;
-/// Фиксированная высота строки «Food/Wood/Stone/Gold».
+/// Золото — тот же ассет, что в HUD; в строке стоимости показываем в 3×.
+pub(crate) const BUILDING_COST_GOLD_ICON_SIZE: f32 = BUILDING_COST_ICON_SIZE * 3.0;
+/// Минимальная высота строки «Food/Wood/Stone/Gold» (строка с золотом выше из‑за крупной иконки).
 pub(crate) const BUILDING_COST_ROW_HEIGHT: f32 = 40.0;
 pub(crate) const CONSTRUCTION_SITE_HP: u32 = 220;
 pub(crate) const ARCHERY_BUILDING_HP: u32 = 420;
@@ -62,6 +64,9 @@ pub(crate) const CASTLE_RUIN_WOOD_MIN: u32 = 50;
 pub(crate) const CASTLE_RUIN_WOOD_MAX: u32 = 90;
 pub(crate) const CASTLE_RUIN_STONE_MIN: u32 = 80;
 pub(crate) const CASTLE_RUIN_STONE_MAX: u32 = 140;
+/// Мировой радиус: NPC вносит вклад в стройку только рядом с площадкой (как у шахты в `gold.rs`).
+pub(crate) const CONSTRUCTION_SITE_WORK_RANGE: f32 = CELL_SIZE.x * 2.0;
+
 pub(crate) const PLACEMENT_GHOST_Z: f32 = 2.3;
 pub(crate) const BUILDING_BURN_DAMAGE_PER_TICK: u32 = 3;
 pub(crate) const BUILDING_BURN_TICK_SECS: f32 = 1.0;

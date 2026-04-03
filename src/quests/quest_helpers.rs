@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use game_types::GameBalance;
 
 use crate::{
-    buildings::{Building, BuildingKind, building_definition},
+    buildings::{Building, BuildingLevel},
     factions::Player,
     resources::{PlayerId, Stockpile},
 };
@@ -11,17 +11,37 @@ use super::quest_types::*;
 use super::quest_builders;
 
 pub fn has_open_quest_slot(journal: &QuestJournal) -> bool {
-    journal.offered.is_none() && journal.active.is_empty()
+    journal.offered.is_none()
 }
 
-pub fn player_has_building(
-    buildings: &Query<(&PlayerId, &Building)>,
-    owner: PlayerId,
-    kind: BuildingKind,
-) -> bool {
-    buildings
-        .iter()
-        .any(|(building_owner, building)| *building_owner == owner && building.kind == kind)
+/// Текст журнала: активные ○, отклонённые ✗, выполненные ✓.
+pub fn format_quest_journal_list(journal: &QuestJournal) -> String {
+    let mut s = String::new();
+    if !journal.active.is_empty() {
+        s.push_str("Активные\n");
+        for q in &journal.active {
+            s.push_str(&format!("○ {}\n", q.title));
+        }
+        s.push('\n');
+    }
+    if !journal.declined.is_empty() {
+        s.push_str("Отклонённые\n");
+        for d in &journal.declined {
+            s.push_str(&format!("✗ {}\n", d.title));
+        }
+        s.push('\n');
+    }
+    if !journal.completed.is_empty() {
+        s.push_str("Выполненные\n");
+        for q in &journal.completed {
+            s.push_str(&format!("✓ {}\n", q.title));
+        }
+    }
+    if s.is_empty() {
+        "Пока нет записей в журнале.".to_string()
+    } else {
+        s.trim_end().to_string()
+    }
 }
 
 pub fn accept_offered_quest(journal: &mut QuestJournal) {
@@ -40,11 +60,15 @@ pub fn decline_offered_quest(journal: &mut QuestJournal) {
     let Some(quest) = journal.offered.take() else {
         return;
     };
-    if !journal.declined.contains(&quest.id) {
-        journal.declined.push(quest.id);
+    if !journal.declined.iter().any(|d| d.id == quest.id) {
+        journal.declined.push(DeclinedQuest {
+            id: quest.id,
+            title: quest.title.clone(),
+        });
     }
 }
 
+#[cfg(test)]
 pub fn completed_quest_stub(id: QuestId, title: &str) -> CompletedQuest {
     CompletedQuest {
         id,
@@ -77,6 +101,13 @@ pub fn resource_kind_label(kind: QuestResourceKind) -> &'static str {
         QuestResourceKind::Stone => "камня",
         QuestResourceKind::Gold => "золота",
     }
+}
+
+pub fn apply_quest_reward_stockpile(stockpile: &mut Stockpile, reward: QuestReward) {
+    stockpile.food = stockpile.food.saturating_add(reward.stockpile.food);
+    stockpile.wood = stockpile.wood.saturating_add(reward.stockpile.wood);
+    stockpile.stone = stockpile.stone.saturating_add(reward.stockpile.stone);
+    stockpile.gold = stockpile.gold.saturating_add(reward.stockpile.gold);
 }
 
 pub fn reward_summary(reward: QuestReward) -> String {
@@ -122,70 +153,102 @@ pub fn quest_suggestion_text(
     }
 }
 
-pub fn active_quest_text(
+pub fn reset_quest_journal(mut journal: ResMut<QuestJournal>) {
+    *journal = QuestJournal::default();
+}
+
+pub fn reset_cat_pet_status(mut cat: ResMut<CatPetStatus>) {
+    *cat = CatPetStatus::default();
+}
+
+/// Доля заполнения [0,1], подпись и цвет полосы для UI.
+pub struct QuestProgressView {
+    pub ratio: f32,
+    pub line_ru: String,
+    pub bar_color: Color,
+}
+
+pub fn quest_progress_for_entry(
     quest: &QuestEntry,
-    buildings: &Query<(&PlayerId, &Building, &crate::buildings::BuildingLevel)>,
+    buildings: &Query<(&PlayerId, &Building, &BuildingLevel)>,
     players: &Query<(&PlayerId, &Stockpile), With<Player>>,
-) -> String {
+    cat: &CatPetStatus,
+) -> QuestProgressView {
     match quest.objective {
         QuestObjective::BuildingOwned { owner, kind } => {
-            let built = buildings.iter().any(|(building_owner, building, _)| {
-                building_owner.0 == owner && building.kind == kind
-            });
-            format!(
-                "{}\n\nProgress: {}.",
-                quest.description,
-                if built {
-                    "готово".to_string()
-                } else {
-                    format!("нужно построить {}", kind.label())
-                }
-            )
+            let done = buildings.iter().any(|(o, b, _)| o.0 == owner && b.kind == kind);
+            let current = if done { 1 } else { 0 };
+            QuestProgressView {
+                ratio: if done { 1.0 } else { 0.0 },
+                line_ru: format!("Прогресс: {} / 1 здание", current),
+                bar_color: super::quest_types::QUEST_PROGRESS_BAR_FILL_DEFAULT,
+            }
         }
         QuestObjective::StockpileAtLeast {
             owner,
             kind,
             target,
         } => {
-            let current = players
+            let amount = players
                 .iter()
-                .find(|(player_id, _)| player_id.0 == owner)
-                .map(|(_, stockpile)| stockpile_amount(*stockpile, kind))
+                .find(|(id, _)| id.0 == owner)
+                .map(|(_, s)| stockpile_amount(*s, kind))
                 .unwrap_or(0);
-            format!(
-                "{}\n\nProgress: {} / {} {}.",
-                quest.description,
-                current,
-                target,
-                resource_kind_label(kind),
-            )
+            let capped = amount.min(target);
+            let ratio = if target > 0 {
+                (capped as f32 / target as f32).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let label = resource_kind_label(kind);
+            let bar_color = match kind {
+                QuestResourceKind::Food => Color::srgba(0.55, 0.72, 0.38, 0.98),
+                QuestResourceKind::Wood => Color::srgba(0.62, 0.48, 0.28, 0.98),
+                QuestResourceKind::Stone => Color::srgba(0.55, 0.58, 0.62, 0.98),
+                QuestResourceKind::Gold => Color::srgba(0.78, 0.65, 0.28, 0.98),
+            };
+            QuestProgressView {
+                ratio,
+                line_ru: format!("Прогресс: {} / {} {}", amount, target, label),
+                bar_color,
+            }
         }
         QuestObjective::BuildingLevelReached {
             owner,
             target_level,
         } => {
-            let current_best = buildings
-                .iter()
-                .filter(|(building_owner, building, _)| {
-                    building_owner.0 == owner
-                        && building_definition(building.kind).max_level >= target_level
-                })
-                .map(|(_, _, level)| level.0)
-                .max()
-                .unwrap_or(0);
-            format!(
-                "{}\n\nProgress: best eligible building level is {}/{}.",
-                quest.description,
-                current_best.min(target_level),
-                target_level
-            )
+            let mut max_level = 0u8;
+            for (o, _, lvl) in buildings.iter() {
+                if o.0 == owner {
+                    max_level = max_level.max(lvl.0);
+                }
+            }
+            let shown = max_level.min(target_level);
+            let ratio = if target_level > 0 {
+                (shown as f32 / target_level as f32).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            QuestProgressView {
+                ratio,
+                line_ru: format!(
+                    "Прогресс: уровень зданий {} / {}",
+                    max_level, target_level
+                ),
+                bar_color: Color::srgba(0.42, 0.55, 0.78, 0.98),
+            }
         }
-        QuestObjective::PetCat { .. } => {
-            format!("{}\n\nClick on the cat to pet it!", quest.description)
+        QuestObjective::PetCat { owner } => {
+            let done = cat.has_pet_cat_for(owner);
+            let current = if done { 1 } else { 0 };
+            QuestProgressView {
+                ratio: if done { 1.0 } else { 0.0 },
+                line_ru: format!(
+                    "Прогресс: {} / 1 (погладить или покормить кота)",
+                    current
+                ),
+                bar_color: Color::srgba(0.72, 0.52, 0.78, 0.98),
+            }
         }
     }
-}
-
-pub fn reset_quest_journal(mut journal: ResMut<QuestJournal>) {
-    *journal = QuestJournal::default();
 }

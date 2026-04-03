@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-from threading import Lock
 from pathlib import Path
+from threading import Lock
 from typing import Iterator
 
 from .models import DescriptionRequest, DescriptionResponse, DescriptionStreamDelta, DescriptionStreamFinal
@@ -17,8 +17,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "Пиши образно, но лаконично."
 )
 
-# Environment variable to choose backend: "llm" or "programmatic"
-DESCRIPTION_BACKEND = os.getenv("FACTION_AI_DESCRIPTION_BACKEND", "llm").lower()
+# По умолчанию LLM и huggingface_hub не используются. Включить: FACTION_AI_DESCRIPTION_BACKEND=llm (+ uv sync --extra llm).
+DESCRIPTION_BACKEND = os.getenv("FACTION_AI_DESCRIPTION_BACKEND", "programmatic").lower()
+
 _MORPH = None
 _BAD_TERMINAL_POS = {"CONJ", "PREP", "PRCL", "INTJ"}
 _SENTENCE_END_RE = re.compile(r"[.!?…]+(?:[\"»”']|\)|\])?$")

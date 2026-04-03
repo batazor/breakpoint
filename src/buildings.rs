@@ -15,8 +15,8 @@ use bevy::{
     ui::{FocusPolicy, widget::NodeImageMode},
 };
 use game_types::Hp;
-use pyri_tooltip::prelude::Tooltip;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+use crate::hud::tooltip::Tooltip;
 use sheep::MoverOccupancy;
 use std::collections::HashMap;
 
@@ -252,7 +252,7 @@ pub fn setup_building_hud(mut commands: Commands, ui_assets: Res<UiAssets>) {
             parent
                 .spawn((
                     BuildingUpgradeButton,
-                    Tooltip::cursor("Улучшить здание до следующего уровня"),
+                    Tooltip::new("Улучшить здание до следующего уровня"),
                     UiPointerBlocker,
                     Button,
                     Node {
@@ -1312,6 +1312,20 @@ fn building_stat_lines(
                 next_speed,
             )
         }
+        BuildingKind::Bed => {
+            let current_capacity = if is_site { 0 } else { 2 };
+            let next_capacity = 2;
+            let current_regen = if is_site { 0.0 } else { 0.8 };
+            let next_regen = 0.8;
+            (
+                "Residents".to_string(),
+                "Sleep regen".to_string(),
+                current_capacity,
+                next_capacity,
+                current_regen,
+                next_regen,
+            )
+        }
         BuildingKind::Campfire => {
             let current_radius = if is_site {
                 0
@@ -1827,7 +1841,7 @@ pub fn update_building_panel(
     let building_level_cap = match definition.kind {
         BuildingKind::Castle => definition.max_level,
         BuildingKind::Archery | BuildingKind::Barracks => castle_building_level_cap(castle_level),
-        BuildingKind::Campfire | BuildingKind::Garden => definition.max_level,
+        BuildingKind::Bed | BuildingKind::Campfire | BuildingKind::Garden => definition.max_level,
         BuildingKind::House
         | BuildingKind::Tent
         | BuildingKind::OrcHouse
@@ -1948,6 +1962,23 @@ pub fn update_building_panel(
                         }
                     )
                 }
+                BuildingKind::Bed => {
+                    let (residents, capacity) =
+                        house_occupancy.unwrap_or((0, 2 as usize));
+                    format!(
+                        "{}\n\nFootprint: {}x{}\nCapacity: {} / {}\nCompact sleeping quarters for up to 2 residents.{}",
+                        definition.description,
+                        definition.footprint.x,
+                        definition.footprint.y,
+                        residents,
+                        capacity,
+                        if is_site && !site_resources_reserved {
+                            "\n\nProgress is paused until the required resources are available in the stockpile."
+                        } else {
+                            ""
+                        }
+                    )
+                }
                 BuildingKind::Tent => {
                     let (residents, capacity) =
                         house_occupancy.unwrap_or((0, TENT_CAPACITY as usize));
@@ -2055,6 +2086,7 @@ pub fn update_building_panel(
                     match definition.kind {
                         BuildingKind::Archery => "Allows future archer production.",
                         BuildingKind::Barracks => "Allows future soldier production.",
+                        BuildingKind::Bed => unreachable!(),
                         BuildingKind::Campfire => "Provides light and supports future cooking.",
                         BuildingKind::Castle => unreachable!(),
                         BuildingKind::Garden => unreachable!(),
@@ -2315,7 +2347,7 @@ pub fn update_building_upgrade_button_status(
     let building_level_cap = match definition.kind {
         BuildingKind::Castle => definition.max_level,
         BuildingKind::Archery | BuildingKind::Barracks => castle_building_level_cap(castle_level),
-        BuildingKind::Campfire | BuildingKind::Garden => definition.max_level,
+        BuildingKind::Bed | BuildingKind::Campfire | BuildingKind::Garden => definition.max_level,
         BuildingKind::House
         | BuildingKind::Tent
         | BuildingKind::OrcHouse

@@ -66,6 +66,5 @@ bevy = { version = "0.18.1", default-features = false, features = [
 bevy_asset_loader = { version = "0.25", features = ["2d"] }
 bevy_mod_debugdump = "0.15"
 bevy_vello = { git = "https://github.com/linebender/bevy_vello", branch = "main", features = ["lottie"] }
-pyri_tooltip = "0.6.0"
 bevy_lunex = { version = "0.6.0", default-features = false }
 avian2d = "0.6.1"

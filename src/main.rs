@@ -89,7 +89,6 @@ use buildings::{
     update_building_panel, update_building_upgrade_button_status, update_building_upgrade_visuals,
     update_construction_placement_preview,
 };
-use pyri_tooltip::prelude::TooltipPlugin;
 use quests::QuestPlugin;
 
 use bevy_lunex::prelude::{UiLunexPlugins, UiSourceCamera};
@@ -172,6 +171,7 @@ use hud::{
     TradeModalState, animate_hud_gold_icon, close_world_hud_on_escape, handle_dev_mode_toggle,
     scroll_hud_panels, setup_hud, update_dev_mode_label, update_game_time_text,
     update_hud_pointer_block, update_hud_resources, update_tiny_swords_blue_buttons,
+    tooltip::show_hide_tooltips,
 };
 use inventory::{
     despawn_empty_world_items, npc_pickup_world_items, sync_equipped_tools_with_inventory,
@@ -366,7 +366,6 @@ fn main() -> AppExit {
         .add_plugins(RemotePlugin::default())
         .add_plugins(RemoteHttpPlugin::default())
         .add_plugins(VelloPlugin::default())
-        .add_plugins(TooltipPlugin::default())
         .add_plugins(AudioPlugin)
         .add_plugins(AssetLoadingPlugin)
         .add_plugins(StartMenuPlugin)

@@ -1,68 +1,28 @@
-use bevy::{
-    prelude::*,
-    text::LineHeight,
-    ui::{FocusPolicy, widget::NodeImageMode},
-};
-use pyri_tooltip::prelude::Tooltip;
+use bevy::{prelude::*, text::LineHeight, ui::FocusPolicy};
+use strum::IntoEnumIterator;
 
 use crate::buildings::BuildingAssets;
+use crate::npcs::NpcKind;
 
 use super::*;
+use super::helpers::spawn_labeled_ribbon_row;
+use super::context_menu::build_npc_context_menu;
+use super::tooltip::Tooltip;
+use super::resources_setup::{ResourcesBarOptions, build_resources_bar};
 
-fn spawn_labeled_ribbon_row(
-    parent: &mut ChildSpawnerCommands,
-    ui_assets: &UiAssets,
-    ribbon: Handle<Image>,
-    label: &'static str,
-    name: &'static str,
-    ribbon_height: f32,
-    bottom_margin: f32,
-    label_padding: UiRect,
-    title_font_size: f32,
-) {
-    parent
-        .spawn((
-            Name::new(name),
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(ribbon_height),
-                margin: UiRect::bottom(Val::Px(bottom_margin)),
-                position_type: PositionType::Relative,
-                ..default()
-            },
-        ))
-        .with_children(|ribbon_row| {
-            ribbon_row.spawn((
-                ImageNode::new(ribbon)
-                    .with_mode(NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone())),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    right: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    ..default()
-                },
-            ));
-            ribbon_row.spawn((
-                Text::new(label),
-                TextFont {
-                    font: ui_assets.font.clone(),
-                    font_size: title_font_size,
-                    ..default()
-                },
-                TextColor(HUD_TEXT_PARCHMENT_TITLE),
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    position_type: PositionType::Relative,
-                    padding: label_padding,
-                    ..default()
-                },
-            ));
-        });
+fn ui_kit_npc_kind_button_label(kind: NpcKind) -> &'static str {
+    match kind {
+        NpcKind::Settler => "Settler",
+        NpcKind::Archer => "Archer",
+        NpcKind::Lancer => "Lancer",
+        NpcKind::Monk => "Monk",
+        NpcKind::Pawn => "Pawn",
+        NpcKind::Goblin => "Goblin",
+        NpcKind::Warrior => "Warrior",
+        NpcKind::Barrel => "Barrel",
+        NpcKind::Tnt => "TNT",
+        NpcKind::Torch => "Torch",
+    }
 }
 
 pub fn setup_hud(
@@ -104,8 +64,9 @@ pub fn setup_hud(
         gold_icon,
         gold_highlight,
         gold_highlight_layout,
+        ResourcesBarOptions::default(),
     );
-    build_actor_panel(&mut commands, &ui_assets);
+    build_actor_panel(&mut commands, &ui_assets, ActorPanelOptions::default());
     build_npc_context_menu(&mut commands, &ui_assets);
     build_trade_modal(&mut commands, &ui_assets);
     build_faction_panel(
@@ -123,120 +84,6 @@ pub fn setup_hud(
         monastery_preview,
         tower_preview,
     );
-}
-
-fn build_npc_context_menu(commands: &mut Commands, ui_assets: &UiAssets) {
-    commands
-        .spawn((
-            Name::new("NpcContextMenu"),
-            NpcContextMenuRoot,
-            UiPointerBlocker,
-            Visibility::Hidden,
-            Interaction::default(),
-            FocusPolicy::Block,
-            ImageNode::new(ui_assets.ui_banner_connection_left.clone())
-                .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Px(220.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: hud_parchment_padding(12.0, 12.0),
-                border: UiRect::ZERO,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-            BorderColor::all(Color::NONE),
-        ))
-        .with_children(|menu| {
-            spawn_labeled_ribbon_row(
-                menu,
-                ui_assets,
-                ui_assets.ui_ribbon_blue_large.clone(),
-                "Меню",
-                "NpcContextMenuRibbon",
-                HUD_RIBBON_HEIGHT,
-                4.0,
-                UiRect::ZERO,
-                16.0,
-            );
-            menu.spawn((
-                NpcContextMenuTitle,
-                Text::new("Действия"),
-                TextFont {
-                    font: ui_assets.font.clone(),
-                    font_size: 18.0,
-                    ..default()
-                },
-                TextColor(HUD_TEXT_PARCHMENT_BODY),
-            ));
-            menu.spawn((
-                NpcContextMenuCampfireButton,
-                UiPointerBlocker,
-                Button,
-                Visibility::Inherited,
-                Interaction::default(),
-                HudTinySwordsBlueButton,
-                ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                    .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-                Node {
-                    width: Val::Percent(100.0),
-                    min_height: Val::Px(43.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::ZERO,
-                    padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                BorderColor::all(Color::NONE),
-            ))
-            .with_children(|button| {
-                button.spawn((
-                    Text::new("Развести костер"),
-                    TextFont {
-                        font: ui_assets.font.clone(),
-                        font_size: 16.0,
-                        ..default()
-                    },
-                    TextColor(HUD_TEXT_STONE_BUTTON),
-                ));
-            });
-            menu.spawn((
-                NpcContextMenuHarvestButton,
-                UiPointerBlocker,
-                Button,
-                Visibility::Hidden,
-                Interaction::default(),
-                HudTinySwordsBlueButton,
-                ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                    .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-                Node {
-                    width: Val::Percent(100.0),
-                    min_height: Val::Px(43.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::ZERO,
-                    padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                BorderColor::all(Color::NONE),
-            ))
-            .with_children(|button| {
-                button.spawn((
-                    Text::new("Собрать урожай"),
-                    TextFont {
-                        font: ui_assets.font.clone(),
-                        font_size: 16.0,
-                        ..default()
-                    },
-                    TextColor(HUD_TEXT_STONE_BUTTON),
-                ));
-            });
-        });
 }
 
 fn build_trade_modal(commands: &mut Commands, ui_assets: &UiAssets) {
@@ -525,505 +372,56 @@ fn spawn_trade_slot(
         });
 }
 
-fn build_resources_bar(
-    commands: &mut Commands,
-    ui_assets: &UiAssets,
-    food_icon: Handle<Image>,
-    wood_icon: Handle<Image>,
-    stone_icon: Handle<Image>,
-    gold_icon: Handle<Image>,
-    gold_highlight: Handle<Image>,
-    gold_highlight_layout: Handle<TextureAtlasLayout>,
-) {
-    commands
-        .spawn((
-            Name::new("HudResources"),
-            HudResourcesRoot,
-            UiPointerBlocker,
-            Interaction::default(),
-            FocusPolicy::Block,
-            ImageNode::new(ui_assets.ui_banner_connection_left.clone())
-                .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(12.0),
-                left: Val::Px(12.0),
-                max_height: Val::Px(HUD_RESOURCES_MAX_HEIGHT),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: hud_parchment_padding(HUD_PANEL_PADDING, HUD_PANEL_PADDING),
-                overflow: Overflow::scroll_y(),
-                ..default()
-            },
-            ScrollPosition::default(),
-            HudScrollArea,
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn((
-                    Name::new("HudResourcesRibbon"),
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(HUD_RESOURCES_RIBBON_HEIGHT),
-                        margin: UiRect::bottom(Val::Px(4.0)),
-                        position_type: PositionType::Relative,
-                        ..default()
-                    },
-                ))
-                .with_children(|ribbon_row| {
-                    ribbon_row.spawn((
-                        ImageNode::new(ui_assets.ui_ribbon_yellow.clone())
-                            .with_mode(NodeImageMode::Sliced(ui_assets.slicer_ribbon_256.clone())),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(0.0),
-                            right: Val::Px(0.0),
-                            top: Val::Px(0.0),
-                            bottom: Val::Px(0.0),
-                            ..default()
-                        },
-                    ));
-                    ribbon_row.spawn((
-                        Text::new("Ресурсы"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            justify_content: JustifyContent::FlexStart,
-                            align_items: AlignItems::Center,
-                            position_type: PositionType::Relative,
-                            padding: UiRect::left(Val::Px(30.0)),
-                            ..default()
-                        },
-                    ));
-                });
-            spawn_resource_text_with_icon(
-                parent,
-                "0",
-                HudFoodText,
-                HudResourceKind::Food,
-                food_icon,
-                ui_assets,
-                "HudFoodRow",
-                "HudFoodIcon",
-            );
-            spawn_resource_text_with_icon(
-                parent,
-                "0",
-                HudWoodText,
-                HudResourceKind::Wood,
-                wood_icon,
-                ui_assets,
-                "HudWoodRow",
-                "HudWoodIcon",
-            );
-            spawn_resource_text_with_icon(
-                parent,
-                "0",
-                HudStoneText,
-                HudResourceKind::Stone,
-                stone_icon,
-                ui_assets,
-                "HudStoneRow",
-                "HudStoneIcon",
-            );
-
-            parent
-                .spawn((
-                    Name::new("HudGoldRow"),
-                    HudResourceButton(HudResourceKind::Gold),
-                    UiPointerBlocker,
-                    Button,
-                    Interaction::default(),
-                    FocusPolicy::Block,
-                    HudTinySwordsBlueButton,
-                    ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                        .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-                    Node {
-                        align_items: AlignItems::Center,
-                        min_width: Val::Px(HUD_ROW_MIN_WIDTH),
-                        min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
-                        padding: UiRect::new(
-                            Val::Px(HUD_FOOD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0),
-                            Val::Px(10.0),
-                            Val::Px(10.0),
-                            Val::Px(10.0),
-                        ),
-                        border: UiRect::ZERO,
-                        position_type: PositionType::Relative,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                    BorderColor::all(Color::NONE),
-                ))
-                .with_children(|row| {
-                    row.spawn((
-                        Name::new("HudGoldIconRoot"),
-                        Node {
-                            width: Val::Px(HUD_FOOD_ICON_SIZE),
-                            height: Val::Px(HUD_FOOD_ICON_SIZE),
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(HUD_RESOURCE_ROW_ICON_LEFT),
-                            top: Val::Px((HUD_RESOURCES_ROW_HEIGHT - HUD_FOOD_ICON_SIZE) * 0.5),
-                            ..default()
-                        },
-                    ))
-                    .with_children(|icon| {
-                        icon.spawn((
-                            Name::new("HudGoldIcon"),
-                            ImageNode::new(gold_icon),
-                            Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Percent(100.0),
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Px(0.0),
-                                ..default()
-                            },
-                        ));
-                        icon.spawn((
-                            Name::new("HudGoldHighlight"),
-                            HudGoldHighlight,
-                            HudGoldHighlightAnim {
-                                timer: Timer::from_seconds(
-                                    1.0 / HUD_GOLD_HIGHLIGHT_FPS,
-                                    TimerMode::Repeating,
-                                ),
-                            },
-                            ImageNode::from_atlas_image(
-                                gold_highlight,
-                                TextureAtlas {
-                                    layout: gold_highlight_layout,
-                                    index: 0,
-                                },
-                            ),
-                            Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Percent(100.0),
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Px(0.0),
-                                ..default()
-                            },
-                        ));
-                    });
-                    row.spawn((
-                        Name::new("HudGoldText"),
-                        HudGoldText,
-                        Text::new("0"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: HUD_GOLD_FONT_SIZE,
-                            ..default()
-                        },
-                        LineHeight::RelativeToFont(1.15),
-                        TextColor(HUD_TEXT_STONE_BUTTON),
-                    ));
-                });
-
-            parent
-                .spawn((
-                    Name::new("HudResourceEditModal"),
-                    ResourceEditModalRoot,
-                    UiPointerBlocker,
-                    Visibility::Hidden,
-                    Interaction::default(),
-                    FocusPolicy::Block,
-                    ImageNode::new(ui_assets.ui_banner_connection_left.clone())
-                        .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(220.0),
-                        top: Val::Px(20.0),
-                        width: Val::Px(HUD_MODAL_WIDTH),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
-                        padding: hud_parchment_padding(HUD_PANEL_PADDING, HUD_PANEL_PADDING),
-                        border: UiRect::ZERO,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                    BorderColor::all(Color::NONE),
-                ))
-                .with_children(|modal| {
-                    spawn_labeled_ribbon_row(
-                        modal,
-                        ui_assets,
-                        ui_assets.ui_ribbon_blue_large.clone(),
-                        "Редактор",
-                        "ResourceEditModalRibbon",
-                        HUD_RIBBON_HEIGHT,
-                        6.0,
-                        UiRect::ZERO,
-                        16.0,
-                    );
-                    modal.spawn((
-                        ResourceEditModalTitle,
-                        Text::new("Set Resource"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: 22.0,
-                            ..default()
-                        },
-                        TextColor(HUD_TEXT_PARCHMENT_TITLE),
-                    ));
-                    modal.spawn((
-                        ResourceEditModalValue,
-                        Text::new("Value: 0|"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: 26.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.92, 0.90, 0.86)),
-                        Node {
-                            padding: UiRect::axes(Val::Px(HUD_PARCHMENT_ROW_INSET_X), Val::Px(8.0)),
-                            border: UiRect::ZERO,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.10, 0.09, 0.08, 0.96)),
-                        BorderColor::all(Color::NONE),
-                    ));
-                    modal.spawn((
-                        ResourceEditModalHelp,
-                        Text::new(
-                            "Only digits 0-9. Backspace deletes. Enter applies. Esc cancels.",
-                        ),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: 15.0,
-                            ..default()
-                        },
-                        TextColor(HUD_TEXT_PARCHMENT_MUTED),
-                    ));
-                    modal
-                        .spawn((Node {
-                            width: Val::Percent(100.0),
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        },))
-                        .with_children(|buttons| {
-                            buttons
-                                .spawn((
-                                    ResourceEditApplyButton,
-                                    UiPointerBlocker,
-                                    Button,
-                                    Interaction::default(),
-                                    HudTinySwordsBlueButton,
-                                    ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                                        .with_mode(NodeImageMode::Sliced(
-                                            ui_assets.slicer_button_blue.clone(),
-                                        )),
-                                    Node {
-                                        min_width: Val::Px(140.0),
-                                        min_height: Val::Px(HUD_UI_BUTTON_MIN_HEIGHT),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        border: UiRect::ZERO,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                                    BorderColor::all(Color::NONE),
-                                ))
-                                .with_children(|button| {
-                                    button.spawn((
-                                        Text::new("Apply"),
-                                        TextFont {
-                                            font: ui_assets.font.clone(),
-                                            font_size: 18.0,
-                                            ..default()
-                                        },
-                                        TextColor(HUD_TEXT_STONE_BUTTON),
-                                    ));
-                                });
-                            buttons
-                                .spawn((
-                                    ResourceEditCancelButton,
-                                    UiPointerBlocker,
-                                    Button,
-                                    Interaction::default(),
-                                    HudTinySwordsBlueButton,
-                                    ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                                        .with_mode(NodeImageMode::Sliced(
-                                            ui_assets.slicer_button_blue.clone(),
-                                        )),
-                                    Node {
-                                        min_width: Val::Px(140.0),
-                                        min_height: Val::Px(HUD_UI_BUTTON_MIN_HEIGHT),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        border: UiRect::ZERO,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                                    BorderColor::all(Color::NONE),
-                                ))
-                                .with_children(|button| {
-                                    button.spawn((
-                                        Text::new("Cancel"),
-                                        TextFont {
-                                            font: ui_assets.font.clone(),
-                                            font_size: 18.0,
-                                            ..default()
-                                        },
-                                        TextColor(HUD_TEXT_STONE_BUTTON),
-                                    ));
-                                });
-                        });
-                });
-
-            parent
-                .spawn((
-                    Name::new("HudDevModeRow"),
-                    DevModeToggleButton,
-                    UiPointerBlocker,
-                    Button,
-                    Interaction::default(),
-                    FocusPolicy::Block,
-                    HudTinySwordsBlueButton,
-                    ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                        .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-                    Node {
-                        min_width: Val::Px(HUD_ROW_MIN_WIDTH),
-                        min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
-                        padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-                        border: UiRect::ZERO,
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                    BorderColor::all(Color::NONE),
-                ))
-                .with_children(|row| {
-                    row.spawn((
-                        DevModeToggleText,
-                        Text::new("Dev Mode: Off"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: HUD_ROW_FONT_SIZE,
-                            ..default()
-                        },
-                        LineHeight::RelativeToFont(1.2),
-                        TextColor(HUD_TEXT_STONE_BUTTON),
-                    ));
-                });
-
-            parent
-                .spawn((
-                    Name::new("HudGameTimeRow"),
-                    Node {
-                        width: Val::Percent(100.0),
-                        min_width: Val::Px(HUD_ROW_MIN_WIDTH),
-                        min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                        border: UiRect::ZERO,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                    BorderColor::all(Color::NONE),
-                ))
-                .with_children(|row| {
-                    row.spawn((
-                        GameTimeText,
-                        Text::new("Day 1  06:00"),
-                        TextFont {
-                            font: ui_assets.font.clone(),
-                            font_size: 18.0,
-                            ..default()
-                        },
-                        LineHeight::RelativeToFont(1.0),
-                        TextColor(Color::srgb(0.98, 0.88, 0.66)),
-                    ));
-                });
-
-            parent
-                .spawn((Node {
-                    width: Val::Percent(100.0),
-                    column_gap: Val::Px(6.0),
-                    ..default()
-                },))
-                .with_children(|speeds| {
-                    for preset in [
-                        GameSpeedPreset::Normal,
-                        GameSpeedPreset::Fast,
-                        GameSpeedPreset::VeryFast,
-                    ] {
-                        speeds
-                            .spawn((
-                                Name::new(format!("GameSpeed{}", preset.label())),
-                                GameSpeedButton(preset),
-                                UiPointerBlocker,
-                                Button,
-                                Interaction::default(),
-                                FocusPolicy::Block,
-                                ImageNode::new(ui_assets.ui_button_blue_pressed.clone()).with_mode(
-                                    NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone()),
-                                ),
-                                Node {
-                                    min_width: Val::Px(56.0),
-                                    min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::ZERO,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-                                BorderColor::all(Color::NONE),
-                            ))
-                            .with_children(|button| {
-                                button.spawn((
-                                    Text::new(preset.label()),
-                                    TextFont {
-                                        font: ui_assets.font.clone(),
-                                        font_size: 16.0,
-                                        ..default()
-                                    },
-                                    TextColor(HUD_TEXT_STONE_BUTTON),
-                                ));
-                            });
-                    }
-                });
-        });
+#[derive(Clone, Copy, Default)]
+pub struct ActorPanelOptions {
+    /// Панель для экрана теста UI: видима и помечена для despawn.
+    pub ui_kit_test: bool,
 }
 
-fn build_actor_panel(commands: &mut Commands, ui_assets: &UiAssets) {
-    commands
-        .spawn((
-            Name::new("ActorPanel"),
-            ActorPanelRoot,
-            UiPointerBlocker,
-            Visibility::Hidden,
-            Interaction::default(),
-            FocusPolicy::Block,
-            ImageNode::new(ui_assets.ui_banner_connection_left.clone())
-                .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(12.0),
-                right: Val::Px(12.0),
-                width: Val::Px(ACTOR_PANEL_WIDTH),
-                max_height: Val::Vh(92.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(10.0),
-                padding: hud_parchment_padding(18.0, 44.0),
-                border: UiRect::ZERO,
-                overflow: Overflow::scroll_y(),
-                ..default()
-            },
-            ScrollPosition::default(),
-            HudScrollArea,
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-            BorderColor::all(Color::NONE),
-        ))
+pub fn build_actor_panel(
+    commands: &mut Commands,
+    ui_assets: &UiAssets,
+    options: ActorPanelOptions,
+) {
+    let visibility = if options.ui_kit_test {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+
+    let root = (
+        Name::new("ActorPanel"),
+        ActorPanelRoot,
+        UiPointerBlocker,
+        visibility,
+        Interaction::default(),
+        FocusPolicy::Block,
+        ImageNode::new(ui_assets.ui_banner_connection_left.clone())
+            .with_mode(NodeImageMode::Sliced(ui_assets.slicer_banner_left.clone())),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.0),
+            right: Val::Px(12.0),
+            width: Val::Px(ACTOR_PANEL_WIDTH),
+            max_height: Val::Vh(92.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.0),
+            padding: hud_parchment_padding(18.0, 44.0),
+            border: UiRect::ZERO,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollPosition::default(),
+        HudScrollArea,
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
+        BorderColor::all(Color::NONE),
+    );
+
+    if options.ui_kit_test {
+        commands.spawn((root, UiKitTestOwned))
+    } else {
+        commands.spawn(root)
+    }
         .with_children(|panel| {
             spawn_labeled_ribbon_row(
                 panel,
@@ -1058,6 +456,71 @@ fn build_actor_panel(commands: &mut Commands, ui_assets: &UiAssets) {
                 },
             ));
 
+            if options.ui_kit_test {
+                panel.spawn((
+                    Text::new("Тип персонажа"),
+                    TextFont {
+                        font: ui_assets.font.clone(),
+                        font_size: 13.0,
+                        ..default()
+                    },
+                    TextColor(HUD_TEXT_PARCHMENT_MUTED),
+                    Node {
+                        width: Val::Percent(100.0),
+                        margin: UiRect::bottom(Val::Px(4.0)),
+                        ..default()
+                    },
+                ));
+                panel
+                    .spawn((
+                        Name::new("UiKitNpcKindRow"),
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(6.0),
+                            row_gap: Val::Px(6.0),
+                            margin: UiRect::bottom(Val::Px(8.0)),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|row| {
+                        for kind in NpcKind::iter() {
+                            row.spawn((
+                                Name::new(format!("UiKitKind{:?}", kind)),
+                                UiKitNpcKindButton(kind),
+                                UiPointerBlocker,
+                                Button,
+                                Interaction::default(),
+                                HudTinySwordsBlueButton,
+                                ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
+                                    .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
+                                Node {
+                                    min_width: Val::Px(72.0),
+                                    min_height: Val::Px(36.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect::horizontal(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    UiKitNpcKindButtonLabel(kind),
+                                    Text::new(ui_kit_npc_kind_button_label(kind)),
+                                    TextFont {
+                                        font: ui_assets.font.clone(),
+                                        font_size: 13.0,
+                                        ..default()
+                                    },
+                                    TextColor(Color::srgb(0.55, 0.52, 0.48)),
+                                ));
+                            });
+                        }
+                    });
+            }
+
             panel
                 .spawn((
                     UiPointerBlocker,
@@ -1090,7 +553,7 @@ fn build_actor_panel(commands: &mut Commands, ui_assets: &UiAssets) {
                         tabs.spawn((
                             Name::new(format!("ActorTab{label}")),
                             ActorPanelTabButton(tab),
-                            Tooltip::cursor(tooltip),
+                            Tooltip::new(tooltip),
                             UiPointerBlocker,
                             Button,
                             Interaction::default(),
@@ -1170,9 +633,7 @@ fn build_actor_panel(commands: &mut Commands, ui_assets: &UiAssets) {
                                     preview_row
                                         .spawn((
                                             ActorFocusCameraButton,
-                                            Tooltip::cursor(
-                                                "Переместить камеру к персонажу и приблизить вид",
-                                            ),
+                                            Tooltip::new("Переместить камеру к персонажу и приблизить вид"),
                                             UiPointerBlocker,
                                             Button,
                                             Interaction::default(),
@@ -2028,71 +1489,5 @@ fn build_faction_panel(
                         });
                     }
                 });
-        });
-}
-
-fn spawn_resource_text_with_icon<T: Component>(
-    parent: &mut ChildSpawnerCommands,
-    value: &str,
-    marker: T,
-    kind: HudResourceKind,
-    icon: Handle<Image>,
-    ui_assets: &UiAssets,
-    row_name: &'static str,
-    icon_name: &'static str,
-) {
-    parent
-        .spawn((
-            Name::new(row_name),
-            HudResourceButton(kind),
-            UiPointerBlocker,
-            Button,
-            Interaction::default(),
-            FocusPolicy::Block,
-            HudTinySwordsBlueButton,
-            ImageNode::new(ui_assets.ui_button_blue_pressed.clone())
-                .with_mode(NodeImageMode::Sliced(ui_assets.slicer_button_blue.clone())),
-            Node {
-                min_width: Val::Px(HUD_ROW_MIN_WIDTH),
-                min_height: Val::Px(HUD_RESOURCES_ROW_HEIGHT),
-                padding: UiRect::new(
-                    Val::Px(HUD_FOOD_ICON_SIZE + HUD_RESOURCE_TEXT_GAP_AFTER_ICON + 4.0),
-                    Val::Px(10.0),
-                    Val::Px(10.0),
-                    Val::Px(10.0),
-                ),
-                border: UiRect::ZERO,
-                align_items: AlignItems::Center,
-                position_type: PositionType::Relative,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-            BorderColor::all(Color::NONE),
-        ))
-        .with_children(|row| {
-            row.spawn((
-                Name::new(icon_name),
-                ImageNode::new(icon),
-                Node {
-                    width: Val::Px(HUD_FOOD_ICON_SIZE),
-                    height: Val::Px(HUD_FOOD_ICON_SIZE),
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(HUD_RESOURCE_ROW_ICON_LEFT),
-                    top: Val::Px((HUD_RESOURCES_ROW_HEIGHT - HUD_FOOD_ICON_SIZE) * 0.5),
-                    ..default()
-                },
-            ));
-            row.spawn((
-                marker,
-                Text::new(value),
-                TextFont {
-                    font: ui_assets.font.clone(),
-                    font_size: HUD_ROW_FONT_SIZE,
-                    ..default()
-                },
-                LineHeight::RelativeToFont(1.15),
-                TextColor(HUD_TEXT_STONE_BUTTON),
-                Node::default(),
-            ));
         });
 }

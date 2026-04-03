@@ -21,18 +21,17 @@ impl Tooltip {
 pub fn show_hide_tooltips(
     mut commands: Commands,
     interaction_q: Query<(Entity, &Interaction, &Tooltip), Changed<Interaction>>,
-    mut visibility_q: Query<&mut Visibility, With<TooltipDisplay>>,
 ) {
-    for (entity, interaction, tooltip_component) in interaction_q.iter() {
+    for (entity, interaction, _tooltip_component) in interaction_q.iter() {
         match interaction {
             Interaction::Hovered => {
                 // Найти или создать тултип для этого элемента
-                if let Some(mut entity_mut) = commands.get_entity(entity) {
+                if let Ok(mut entity_mut) = commands.get_entity(entity) {
                     entity_mut.insert(TooltipActive);
                 }
             }
             _ => {
-                if let Some(mut entity_mut) = commands.get_entity(entity) {
+                if let Ok(mut entity_mut) = commands.get_entity(entity) {
                     entity_mut.remove::<TooltipActive>();
                 }
             }

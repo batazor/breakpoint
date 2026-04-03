@@ -1,0 +1,4 @@
+tracery==0.1.1
+pymorphy3>=2.0.6
+ortools>=9.7.0
+pytest>=7.0.0

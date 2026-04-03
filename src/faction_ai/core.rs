@@ -64,6 +64,7 @@ pub struct OwnerBuildContext {
 pub fn planner_building_footprint(kind: BuildingKind) -> UVec2 {
     match kind {
         BuildingKind::Campfire => UVec2::ONE,
+        BuildingKind::Bed => UVec2::ONE,
         BuildingKind::Tent => UVec2::ONE,
         BuildingKind::Garden => UVec2::new(4, 4),
         BuildingKind::House | BuildingKind::OrcHouse => UVec2::new(2, 2),
@@ -120,6 +121,7 @@ fn budget_bucket_for_building(kind: BuildingKind) -> FactionBudgetBucket {
         | BuildingKind::Tower
         | BuildingKind::OrcTower => FactionBudgetBucket::Military,
         BuildingKind::Campfire
+        | BuildingKind::Bed
         | BuildingKind::Castle
         | BuildingKind::Garden
         | BuildingKind::House
@@ -184,7 +186,7 @@ pub fn select_build_action_index(
 
 pub fn build_zone_for_kind(kind: BuildingKind) -> FactionBuildZone {
     match kind {
-        BuildingKind::House | BuildingKind::Tent | BuildingKind::OrcHouse => {
+        BuildingKind::Bed | BuildingKind::House | BuildingKind::Tent | BuildingKind::OrcHouse => {
             FactionBuildZone::Housing
         }
         BuildingKind::Archery | BuildingKind::Barracks => FactionBuildZone::Military,

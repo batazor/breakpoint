@@ -1,5 +1,8 @@
 use super::*;
 
+use avian2d::prelude::SpatialQuery;
+use crate::vision::can_see_target;
+
 fn target_hp_ratio(hp: &Hp) -> f32 {
     hp.current as f32 / hp.max.max(1) as f32
 }
@@ -438,6 +441,7 @@ pub(super) fn select_melee_tactical_targets(
 pub(super) fn select_monk_heal_targets(
     mut commands: Commands,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     monks: Query<
         (
             Entity,
@@ -493,6 +497,7 @@ pub(super) fn select_monk_heal_targets(
         }
 
         if let Some((target, is_animal)) = best_monk_heal_target(
+            &spatial,
             monk_entity,
             monk_tf,
             vision,
@@ -515,6 +520,7 @@ pub(super) fn select_monk_heal_targets(
 pub(super) fn select_melee_attack_targets(
     mut commands: Commands,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     npcs: Query<
         (
             Entity,
@@ -613,7 +619,15 @@ pub(super) fn select_melee_attack_targets(
                 continue;
             }
             let animal_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
+            if !can_see_target(
+                &spatial,
+                npc_pos,
+                &effective_vision,
+                npc_look,
+                animal_pos,
+                npc_entity,
+                entity,
+            ) {
                 continue;
             }
             let directly_hostile = npc_relations
@@ -679,7 +693,15 @@ pub(super) fn select_melee_attack_targets(
                 continue;
             }
             let target_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
+            if !can_see_target(
+                &spatial,
+                npc_pos,
+                &effective_vision,
+                npc_look,
+                target_pos,
+                npc_entity,
+                entity,
+            ) {
                 continue;
             }
             let dist_sq = npc_pos.distance_squared(target_pos);
@@ -710,7 +732,15 @@ pub(super) fn select_melee_attack_targets(
                 continue;
             }
             let target_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
+            if !can_see_target(
+                &spatial,
+                npc_pos,
+                &effective_vision,
+                npc_look,
+                target_pos,
+                npc_entity,
+                entity,
+            ) {
                 continue;
             }
             let dist_sq = npc_pos.distance_squared(target_pos);
@@ -756,6 +786,7 @@ pub(super) fn select_melee_attack_targets(
 pub(super) fn select_ranged_attack_targets(
     mut commands: Commands,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     npcs: Query<
         (
             Entity,
@@ -830,7 +861,15 @@ pub(super) fn select_ranged_attack_targets(
                 continue;
             }
             let animal_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
+            if !can_see_target(
+                &spatial,
+                npc_pos,
+                &effective_vision,
+                npc_look,
+                animal_pos,
+                npc_entity,
+                entity,
+            ) {
                 continue;
             }
             let directly_hostile = npc_relations
@@ -894,7 +933,15 @@ pub(super) fn select_ranged_attack_targets(
                 continue;
             }
             let target_pos = tf.translation.truncate();
-            if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
+            if !can_see_target(
+                &spatial,
+                npc_pos,
+                &effective_vision,
+                npc_look,
+                target_pos,
+                npc_entity,
+                entity,
+            ) {
                 continue;
             }
             let dist_sq = npc_pos.distance_squared(target_pos);
@@ -951,7 +998,15 @@ pub(super) fn select_ranged_attack_targets(
                     continue;
                 }
                 let target_pos = tf.translation.truncate();
-                if !can_see_point(npc_pos, &effective_vision, npc_look, target_pos) {
+                if !can_see_target(
+                    &spatial,
+                    npc_pos,
+                    &effective_vision,
+                    npc_look,
+                    target_pos,
+                    npc_entity,
+                    entity,
+                ) {
                     continue;
                 }
                 let dist_sq = npc_pos.distance_squared(target_pos);

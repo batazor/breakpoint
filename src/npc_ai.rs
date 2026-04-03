@@ -12,6 +12,7 @@ mod support;
 mod targeting;
 mod worker;
 
+use avian2d::prelude::SpatialQuery;
 use crate::{
     UpdatePhase,
     ai_decision_log::{AiDecisionLog, AiDecisionLogConfig, log_npc_intent_change},
@@ -43,7 +44,7 @@ use crate::{
     },
     resources::{FactionDiplomacy, FactionPower, Player, PlayerId},
     time_of_day::GameClock,
-    vision::can_see_point,
+    vision::can_see_target,
 };
 use sheep::MoverOccupancy;
 
@@ -704,6 +705,7 @@ fn goblin_food_need_scorer_system(
 }
 
 fn best_monk_heal_target(
+    spatial: &SpatialQuery,
     monk_entity: Entity,
     monk_tf: &Transform,
     vision: &Vision,
@@ -738,7 +740,17 @@ fn best_monk_heal_target(
         }
         let ally_pos = ally_tf.translation.truncate();
         let distance = monk_pos.distance(ally_pos);
-        if distance > heal.range || !can_see_point(monk_pos, &effective_vision, look, ally_pos) {
+        if distance > heal.range
+            || !can_see_target(
+                spatial,
+                monk_pos,
+                &effective_vision,
+                look,
+                ally_pos,
+                monk_entity,
+                ally_entity,
+            )
+        {
             continue;
         }
         let missing = (ally_hp.max - ally_hp.current) as f32;
@@ -759,7 +771,17 @@ fn best_monk_heal_target(
         }
         let animal_pos = animal_tf.translation.truncate();
         let distance = monk_pos.distance(animal_pos);
-        if distance > heal.range || !can_see_point(monk_pos, &effective_vision, look, animal_pos) {
+        if distance > heal.range
+            || !can_see_target(
+                spatial,
+                monk_pos,
+                &effective_vision,
+                look,
+                animal_pos,
+                monk_entity,
+                animal_entity,
+            )
+        {
             continue;
         }
         if animal_relations

@@ -16,6 +16,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "Не выдумывай факты, оставайся в рамках входных данных и отвечай только на русском языке. "
     "Пиши образно, но лаконично."
 )
+
+# Environment variable to choose backend: "llm" or "programmatic"
+DESCRIPTION_BACKEND = os.getenv("FACTION_AI_DESCRIPTION_BACKEND", "llm").lower()
 _MORPH = None
 _BAD_TERMINAL_POS = {"CONJ", "PREP", "PRCL", "INTJ"}
 _SENTENCE_END_RE = re.compile(r"[.!?…]+(?:[\"»”']|\)|\])?$")
@@ -24,6 +27,151 @@ _LAST_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё-]+", re.UNICODE)
 
 class DescriptionModelUnavailable(RuntimeError):
     pass
+
+
+class ProgrammaticDescriptionGenerator:
+    """Tracery-based programmatic description generator (fast, no LLM needed)."""
+
+    def __init__(self):
+        try:
+            # Import Tracery generators from scripts
+            import sys
+            from pathlib import Path
+
+            # Add scripts directory to path
+            scripts_dir = Path(__file__).parent.parent.parent.parent.parent / "scripts"
+            if scripts_dir.exists():
+                sys.path.insert(0, str(scripts_dir))
+
+            from description_generator import (
+                NpcKind,
+                FactionKind,
+                Language,
+                generate_npc_description,
+                generate_faction_description,
+                generate_npc_role,
+                generate_faction_strengths,
+            )
+
+            self.NpcKind = NpcKind
+            self.FactionKind = FactionKind
+            self.Language = Language
+            self.generate_npc_description = generate_npc_description
+            self.generate_faction_description = generate_faction_description
+            self.generate_npc_role = generate_npc_role
+            self.generate_faction_strengths = generate_faction_strengths
+            self.available = True
+        except ImportError:
+            self.available = False
+
+    def describe(self, request: DescriptionRequest) -> DescriptionResponse:
+        """Generate description using Tracery grammar."""
+        if not self.available:
+            raise DescriptionModelUnavailable("Tracery generators not available")
+
+        try:
+            # Generate description based on subject type
+            if request.subject_type == "npc":
+                desc = self._generate_npc_description(request)
+            elif request.subject_type == "faction":
+                desc = self._generate_faction_description(request)
+            else:
+                desc = f"{request.subject_name} — неизвестный тип объекта."
+
+            return DescriptionResponse(description=desc, model="programmatic-tracery")
+        except Exception as e:
+            raise DescriptionModelUnavailable(f"Failed to generate description: {str(e)}")
+
+    def stream_describe(self, request: DescriptionRequest) -> Iterator[str]:
+        """Stream description (for compatibility, returns all at once)."""
+        response = self.describe(request)
+        yield DescriptionStreamDelta(delta=response.description).model_dump_json() + "\n"
+        yield DescriptionStreamFinal(
+            description=response.description,
+            model=response.model,
+        ).model_dump_json() + "\n"
+
+    def is_loaded(self) -> bool:
+        return self.available
+
+    def _generate_npc_description(self, request: DescriptionRequest) -> str:
+        """Generate NPC description based on traits, stats and mood."""
+        traits = request.traits or []
+
+        # Try to use OR-Tools solver if available
+        if self._use_solver():
+            try:
+                from description_solver import DescriptionSolver
+                solver = DescriptionSolver()
+                if solver.available:
+                    desc = solver.generate(
+                        entity_type="npc",
+                        entity_name=request.subject_name,
+                        traits=traits,
+                        preferences={"max_length": 150},
+                        mood=request.mood,  # Mood affects tone selection
+                    )
+                    return desc
+            except ImportError:
+                pass
+
+        # Fallback: simple generation
+        npc_descriptions = {
+            "archer": "Стреляет точнее чем думает",
+            "warrior": "Знает как выжить в бою",
+            "monk": "Лечит даже когда сам весь в синяках",
+            "settler": "Валит дрова и ловит зверя",
+            "goblin": "Делает то же что поселенец, но злее",
+        }
+
+        base_desc = npc_descriptions.get(
+            request.subject_name.lower(),
+            f"{request.subject_name} — умеет выживать"
+        )
+
+        # Add traits if present
+        if traits:
+            traits_str = ", ".join(traits)
+            return f"{base_desc}. Имеет такие качества: {traits_str}."
+
+        return f"{base_desc}."
+
+    def _generate_faction_description(self, request: DescriptionRequest) -> str:
+        """Generate faction description based on context and mood."""
+        faction_name = request.subject_name
+        faction_kind = (request.faction_kind or "unknown").lower()
+
+        # Try to use OR-Tools solver if available
+        if self._use_solver():
+            try:
+                from description_solver import DescriptionSolver
+                solver = DescriptionSolver()
+                if solver.available:
+                    desc = solver.generate(
+                        entity_type="faction",
+                        entity_name=faction_name,
+                        preferences={"max_length": 150},
+                        mood=request.mood,  # Mood affects tone selection
+                    )
+                    return desc
+            except ImportError:
+                pass
+
+        # Fallback: simple generation
+        kind_desc = {
+            "human": "дружная и тактичная",
+            "orc": "жестокая и беспощадная",
+        }.get(faction_kind, "непредсказуемая")
+
+        return (
+            f"'{faction_name}' — {kind_desc} группа выживших. "
+            f"Выстояли когда многие сломались."
+        )
+
+    def _use_solver(self) -> bool:
+        """Check if we should use OR-Tools solver."""
+        import os
+        return os.getenv("FACTION_AI_USE_SOLVER", "false").lower() == "true"
 
 
 class DescriptionGenerator:
@@ -158,13 +306,22 @@ class DescriptionGenerator:
         return "\n".join(lines)
 
 
-_generator = DescriptionGenerator(
-    model_repo=os.getenv("FACTION_AI_DESCRIPTION_MODEL_REPO", DEFAULT_MODEL_REPO),
-    model_file=os.getenv("FACTION_AI_DESCRIPTION_MODEL_FILE", DEFAULT_MODEL_FILE),
-)
+def _create_generator():
+    """Create the appropriate description generator based on environment."""
+    if DESCRIPTION_BACKEND == "programmatic":
+        return ProgrammaticDescriptionGenerator()
+    else:
+        # Default to LLM
+        return DescriptionGenerator(
+            model_repo=os.getenv("FACTION_AI_DESCRIPTION_MODEL_REPO", DEFAULT_MODEL_REPO),
+            model_file=os.getenv("FACTION_AI_DESCRIPTION_MODEL_FILE", DEFAULT_MODEL_FILE),
+        )
 
 
-def get_description_generator() -> DescriptionGenerator:
+_generator = _create_generator()
+
+
+def get_description_generator():
     return _generator
 
 

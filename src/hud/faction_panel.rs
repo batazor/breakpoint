@@ -183,6 +183,9 @@ pub fn sync_faction_panel_visibility(
         Query<(&mut Visibility, &mut Node), With<FactionDiplomacyRoot>>,
     )>,
 ) {
+    if !state.is_changed() {
+        return;
+    }
     if let Ok((mut vis, mut node)) = vis_q.p0().single_mut() {
         let active = matches!(state.tab, FactionPanelTab::Construction);
         *vis = if active {

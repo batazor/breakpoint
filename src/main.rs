@@ -157,8 +157,9 @@ use hud::faction_panel::{
     update_faction_start_profile, update_faction_title,
 };
 use hud::resource_modal::{
-    edit_resource_modal_keyboard, handle_game_speed_buttons, handle_resource_edit_modal_buttons,
-    open_resource_edit_modal, sync_game_speed_button_visuals, sync_resource_edit_modal,
+    consume_dev_open_resource_edit, edit_resource_modal_keyboard, handle_game_speed_buttons,
+    handle_resource_edit_modal_buttons, open_resource_edit_modal, sync_game_speed_button_visuals,
+    sync_resource_edit_modal,
 };
 use hud::trade_modal::{
     begin_trade_drag, handle_trade_modal_buttons, open_trade_modal_on_actor_click,
@@ -166,8 +167,9 @@ use hud::trade_modal::{
     sync_trade_modal_controls,
 };
 use hud::{
-    ActorPanelState, DeveloperMode, FactionPanelState, GamePaused, GameTopbarState,
-    HudPointerBlock, LocalPlayerId, NpcContextMenuState, ResourceEditModalState, SelectedActor,
+    ActorPanelState, DevOpenResourceEdit, DeveloperMode, FactionPanelState, GamePaused,
+    GameTopbarState, HudPointerBlock, LocalPlayerId, NpcContextMenuState, ResourceEditModalState,
+    SelectedActor,
     TradeModalState, animate_hud_gold_icon, close_world_hud_on_escape, handle_dev_mode_toggle,
     scroll_hud_panels, setup_hud, update_dev_mode_label, update_game_time_text,
     update_hud_pointer_block, update_hud_resources, update_tiny_swords_blue_buttons,
@@ -395,6 +397,7 @@ fn main() -> AppExit {
         .add_message::<NpcMemoryEvent>()
         .add_message::<RequestConstructionSite>()
         .add_message::<RequestSaveGame>()
+        .add_message::<DevOpenResourceEdit>()
         .configure_sets(
             Update,
             (
@@ -761,6 +764,7 @@ fn main() -> AppExit {
                 handle_game_speed_buttons,
                 update_game_time_text,
                 sync_game_speed_button_visuals,
+                consume_dev_open_resource_edit,
                 open_resource_edit_modal,
                 open_relation_edit_modal,
                 edit_resource_modal_keyboard,

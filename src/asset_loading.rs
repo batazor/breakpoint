@@ -42,12 +42,21 @@ pub enum AppState {
     Settings,
     /// Выбор фракции и параметров мира после «New Game».
     NewGameSetup,
+    /// Dev-сценарии (главное меню → Dev mode).
+    DevScenarioMenu,
+    /// Тест HUD / UI-kit (кнопки, ресурсы, панели).
+    UiKitTest,
     Playing,
 }
 
 /// Игровая логика, зависящая от карты и мира, должна выполняться только в [`AppState::Playing`].
 pub fn in_playing_state(state: Res<State<AppState>>) -> bool {
     matches!(*state.get(), AppState::Playing)
+}
+
+/// HUD без мира: экран теста UI-kit (переключение Dev mode и подписи).
+pub fn in_playing_or_ui_kit_test(state: Res<State<AppState>>) -> bool {
+    matches!(*state.get(), AppState::Playing | AppState::UiKitTest)
 }
 
 const UI_ASSET_PATHS: &[&str] = &[

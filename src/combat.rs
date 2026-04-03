@@ -32,7 +32,7 @@ use crate::resources::{
 use crate::time_of_day::GameClock;
 use crate::physics::CombatHitbox;
 use crate::physics::COMBAT_GRAVITY;
-use crate::vision::can_see_point;
+use crate::vision::can_see_target;
 
 #[derive(Message, Clone, Copy, Debug)]
 pub struct DamageEvent {
@@ -915,6 +915,7 @@ pub fn despawn_dead(
 pub fn ducks_peck_npcs(
     time: Res<Time>,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     mut damage: MessageWriter<DamageEvent>,
     mut ducks: Query<
         (
@@ -951,7 +952,15 @@ pub fn ducks_peck_npcs(
                 duck_vision.radius * clock.vision_multiplier(),
                 duck_vision.fov_deg,
             );
-            if !can_see_point(duck_pos, &effective_vision, duck_look, target_pos) {
+            if !can_see_target(
+                &spatial,
+                duck_pos,
+                &effective_vision,
+                duck_look,
+                target_pos,
+                duck_entity,
+                entity,
+            ) {
                 continue;
             }
             let dist_sq = duck_pos.distance_squared(target_pos);
@@ -974,6 +983,7 @@ pub fn ducks_peck_npcs(
 pub fn sheep_ram_npcs(
     time: Res<Time>,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     mut damage: MessageWriter<DamageEvent>,
     mut sheep_q: Query<
         (
@@ -1013,7 +1023,15 @@ pub fn sheep_ram_npcs(
                 sheep_vision.radius * clock.vision_multiplier(),
                 sheep_vision.fov_deg,
             );
-            if !can_see_point(sheep_pos, &effective_vision, sheep_look, npc_pos) {
+            if !can_see_target(
+                &spatial,
+                sheep_pos,
+                &effective_vision,
+                sheep_look,
+                npc_pos,
+                sheep_entity,
+                entity,
+            ) {
                 continue;
             }
             let delta = npc_cell.0 - sheep_cell.0;

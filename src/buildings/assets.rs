@@ -77,6 +77,7 @@ pub(crate) fn building_world_size(kind: BuildingKind) -> Vec2 {
         BuildingKind::Barracks => {
             Vec2::new(ARCHERY_WORLD_WIDTH, ARCHERY_WORLD_WIDTH * (256.0 / 192.0))
         }
+        BuildingKind::Bed => Vec2::new(HOUSE_WORLD_WIDTH, HOUSE_WORLD_WIDTH * (192.0 / 128.0)),
         BuildingKind::Campfire => Vec2::splat(CAMPFIRE_WORLD_WIDTH),
         BuildingKind::Castle => Vec2::new(CASTLE_WORLD_WIDTH, CASTLE_WORLD_WIDTH * (256.0 / 320.0)),
         BuildingKind::Garden => CELL_SIZE * Vec2::new(4.0, 4.0),

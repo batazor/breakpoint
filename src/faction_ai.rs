@@ -402,6 +402,10 @@ pub fn description_cache_key_for_faction(player_id: PlayerId) -> String {
     format!("faction:{}", player_id.0)
 }
 
+pub fn description_cache_key_ui_kit(kind: NpcKind) -> String {
+    format!("ui_kit_npc:{kind:?}")
+}
+
 pub fn dispatch_faction_ai_requests(
     time: Res<Time<Real>>,
     config: Res<FactionAiConfig>,
@@ -823,6 +827,81 @@ pub fn request_selected_actor_description(
         stats,
         relationships,
         history_events,
+        writing_style: "flavor",
+        max_new_tokens: 160,
+    };
+
+    queue_description_request(&mut runtime, &config, cache_key, signature, payload, now);
+}
+
+/// Запрос текстового описания для демо-персонажа UI-kit (тот же `/describe_stream`, что и у выбранного NPC в бою).
+pub fn request_ui_kit_demo_description(
+    time: Res<Time<Real>>,
+    config: Res<FactionAiConfig>,
+    demo: Res<crate::hud::UiKitDemoNpcKind>,
+    mut runtime: ResMut<DescriptionAiRuntime>,
+) {
+    if !config.enabled {
+        return;
+    }
+
+    let kind = demo.0;
+    let cache_key = description_cache_key_ui_kit(kind);
+    let now = time.elapsed_secs_f64();
+    if runtime
+        .next_poll_at
+        .get(&cache_key)
+        .is_some_and(|next_allowed| *next_allowed > now)
+    {
+        return;
+    }
+    if runtime.in_flight.contains(&cache_key) {
+        return;
+    }
+
+    let subject_name = format!("UI-kit demo: {}", kind.label());
+    let mut stats = HashMap::new();
+    stats.insert("kind".to_string(), json!(kind.label()));
+    stats.insert("hp_ratio".to_string(), json!(1.0));
+    stats.insert("health".to_string(), json!("100/100"));
+    stats.insert("hunger".to_string(), json!(72));
+    stats.insert("rest".to_string(), json!(80));
+    stats.insert("mood".to_string(), json!(5));
+    stats.insert("melee".to_string(), json!(2));
+    stats.insert("social".to_string(), json!(3));
+    stats.insert("intellect".to_string(), json!(2));
+    stats.insert("shooting".to_string(), json!(1));
+    stats.insert("construction".to_string(), json!(2));
+    stats.insert("mining".to_string(), json!(1));
+
+    let traits = vec![
+        kind.label().to_string(),
+        format!("faction: {:?}", kind.faction_kind()),
+    ];
+
+    let signature = format!("ui_kit_v1|{kind:?}|{}", kind.label());
+    if runtime
+        .cache
+        .get(&cache_key)
+        .is_some_and(|cached| cached.signature == signature)
+    {
+        return;
+    }
+
+    let payload = ServiceDescriptionRequest {
+        subject_type: ServiceDescriptionSubjectType::Npc,
+        subject_name,
+        faction_name: Some("Demo faction (UI kit)".to_string()),
+        faction_kind: Some(ServiceFactionKind::from(kind.faction_kind())),
+        traits,
+        stats,
+        relationships: HashMap::new(),
+        history_events: vec![ServiceDescriptionHistoryEvent {
+            tick: None,
+            title: "Demo context".to_string(),
+            details: "Synthetic preview for HUD / UI-kit screen.".to_string(),
+            impact: "neutral",
+        }],
         writing_style: "flavor",
         max_new_tokens: 160,
     };
@@ -1385,6 +1464,7 @@ fn map_service_building_kind(kind: BuildingKind) -> Option<ServiceBuildingKind> 
         BuildingKind::OrcTower => ServiceBuildingKind::OrcTower,
         BuildingKind::Archery => ServiceBuildingKind::Archery,
         BuildingKind::Barracks => ServiceBuildingKind::Barracks,
+        BuildingKind::Bed => return None,
         BuildingKind::Campfire => return None,
         BuildingKind::Castle => ServiceBuildingKind::Castle,
         BuildingKind::Garden => return None,

@@ -47,6 +47,8 @@ pub enum BuildingKind {
     Archery,
     #[strum(message = "Barracks")]
     Barracks,
+    #[strum(message = "Bed")]
+    Bed,
     #[strum(message = "Campfire")]
     Campfire,
     #[strum(message = "Castle")]
@@ -78,6 +80,7 @@ pub const fn building_faction_kind(kind: BuildingKind) -> FactionKind {
     match kind {
         BuildingKind::Archery
         | BuildingKind::Barracks
+        | BuildingKind::Bed
         | BuildingKind::Campfire
         | BuildingKind::Castle
         | BuildingKind::Garden
@@ -94,6 +97,7 @@ pub const fn can_faction_building(kind: BuildingKind, faction_kind: FactionKind)
         BuildingKind::Campfire => matches!(faction_kind, FactionKind::Human | FactionKind::Orc),
         BuildingKind::Archery
         | BuildingKind::Barracks
+        | BuildingKind::Bed
         | BuildingKind::Castle
         | BuildingKind::House
         | BuildingKind::Monastery
@@ -158,6 +162,24 @@ impl BuildingDefinition {
             build_time_secs: BARRACKS_BUILD_TIME_SECS,
             min_level: 0,
             max_level: 10,
+        }
+    }
+
+    pub const fn bed() -> Self {
+        Self {
+            kind: BuildingKind::Bed,
+            name: "Bed",
+            description: "Деревянная кровать для отдыха поселенцев. Улучшает восстановление и комфорт при отдыхе.",
+            footprint: UVec2::ONE,
+            build_cost: BuildCost {
+                food: 0,
+                wood: 20,
+                stone: 0,
+                gold: 0,
+            },
+            build_time_secs: 5.0,
+            min_level: 0,
+            max_level: 1,
         }
     }
 

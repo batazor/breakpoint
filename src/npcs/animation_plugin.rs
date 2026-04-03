@@ -14,7 +14,7 @@ use crate::resources::{
 };
 use game_types::TamedBy;
 
-use super::*;
+use super::{NpcWorldItemDrop, NpcWorldItemDropPhase, *};
 
 pub struct NpcAnimationPlugin;
 
@@ -57,11 +57,13 @@ fn update_npc_look_direction(
             Option<&crate::npc_ai::NpcMeleeAttackPlan>,
             Option<&crate::npc_ai::NpcRangedAttackPlan>,
             Option<&crate::npc_ai::NpcHealTargetPlan>,
+            Option<&NpcWorldItemDrop>,
         ),
         With<Npc>,
     >,
 ) {
-    for (tf, mut look, motion, nav_target, melee_plan, ranged_plan, heal_plan) in &mut q {
+    for (tf, mut look, motion, nav_target, melee_plan, ranged_plan, heal_plan, world_drop) in &mut q
+    {
         let self_pos = tf.translation.truncate();
         let desired = melee_plan
             .and_then(|plan| target_positions.get(plan.target).ok())
@@ -75,6 +77,11 @@ fn update_npc_look_direction(
                 heal_plan
                     .and_then(|plan| target_positions.get(plan.target).ok())
                     .map(|target_tf| target_tf.translation.truncate() - self_pos)
+            })
+            .or_else(|| {
+                world_drop
+                    .filter(|d| d.phase == NpcWorldItemDropPhase::Throwing)
+                    .map(|d| d.drop_position - self_pos)
             })
             .or_else(|| motion.map(|motion| motion.end - self_pos))
             .or_else(|| nav_target.map(|target| target.position - self_pos));
@@ -199,6 +206,7 @@ fn animate_npc_visuals(
     farming_q: Query<&NpcFarmingTask, With<Npc>>,
     utility_intent_q: Query<&NpcUtilityIntent, With<Npc>>,
     combat_alert_q: Query<&NpcCombatAlert, With<Npc>>,
+    world_item_drops: Query<&NpcWorldItemDrop, With<Npc>>,
     mut q: Query<
         (
             Entity,
@@ -241,6 +249,10 @@ fn animate_npc_visuals(
         if exploding.is_some() {
             continue;
         }
+        let tossing = world_item_drops
+            .get(entity)
+            .ok()
+            .is_some_and(|d| d.phase == NpcWorldItemDropPhase::Throwing);
         let cell = cells.get(entity).ok();
         let sleep = sleep_q.get(entity).ok();
         let hurt_fx = hurt_q.get(entity).ok();
@@ -249,7 +261,9 @@ fn animate_npc_visuals(
         let combat_alert = combat_alert_q.get(entity).ok();
         match kind {
             NpcKind::Archer => {
-                let desired_state = if shoot_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Shoot
+                } else if shoot_fx.is_some() {
                     NpcAnimationState::Shoot
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -285,7 +299,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = look.value.x < -0.1;
             }
             NpcKind::Lancer => {
-                let desired_state = if melee_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Attack
+                } else if melee_fx.is_some() {
                     NpcAnimationState::Attack
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -330,7 +346,9 @@ fn animate_npc_visuals(
                 }
             }
             NpcKind::Monk => {
-                let desired_state = if heal_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Heal
+                } else if heal_fx.is_some() {
                     NpcAnimationState::Heal
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -366,7 +384,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = look.value.x < -0.1;
             }
             NpcKind::Pawn => {
-                let desired_state = if work_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Work
+                } else if work_fx.is_some() {
                     NpcAnimationState::Work
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -425,7 +445,9 @@ fn animate_npc_visuals(
                         && utility_intent
                             .is_some_and(|intent| intent.kind == NpcUtilityIntentKind::ForageFood));
                 let carrying = goblin::is_carrying_resource(inventory);
-                let desired_state = if hurt_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Attack
+                } else if hurt_fx.is_some() {
                     NpcAnimationState::Hurt
                 } else if sleep.is_some_and(|sleep| sleep.sleeping) {
                     NpcAnimationState::Sleep
@@ -504,7 +526,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = look.value.x < -0.1;
             }
             NpcKind::Warrior => {
-                let desired_state = if melee_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Attack
+                } else if melee_fx.is_some() {
                     NpcAnimationState::Attack
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -550,7 +574,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = look.value.x < -0.1;
             }
             NpcKind::Barrel => {
-                let desired_state = if melee_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Attack
+                } else if melee_fx.is_some() {
                     NpcAnimationState::Attack
                 } else if close_fx.is_some() {
                     NpcAnimationState::Defend
@@ -592,7 +618,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = false;
             }
             NpcKind::Tnt => {
-                let desired_state = if shoot_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Shoot
+                } else if shoot_fx.is_some() {
                     NpcAnimationState::Shoot
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -628,7 +656,9 @@ fn animate_npc_visuals(
                 sprite.flip_x = look.value.x < -0.1;
             }
             NpcKind::Torch => {
-                let desired_state = if melee_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Attack
+                } else if melee_fx.is_some() {
                     NpcAnimationState::Attack
                 } else if motion.is_some() {
                     NpcAnimationState::Run
@@ -671,7 +701,9 @@ fn animate_npc_visuals(
                 }
             }
             NpcKind::Settler => {
-                let desired_state = if melee_fx.is_some() {
+                let desired_state = if tossing {
+                    NpcAnimationState::Work
+                } else if melee_fx.is_some() {
                     NpcAnimationState::Attack
                 } else if work_fx.is_some() {
                     NpcAnimationState::Work

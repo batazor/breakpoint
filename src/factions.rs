@@ -143,6 +143,7 @@ fn building_power_value(kind: BuildingKind, level: u8) -> u32 {
         BuildingKind::OrcTower => 178,
         BuildingKind::Archery => 130 + level as u32 * 22,
         BuildingKind::Barracks => 150 + level as u32 * 26,
+        BuildingKind::Bed => 30,
         BuildingKind::Campfire => 24,
         BuildingKind::Castle => 240 + level as u32 * 70,
         BuildingKind::Garden => 44,

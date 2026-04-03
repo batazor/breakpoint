@@ -1,3 +1,4 @@
+use avian2d::prelude::SpatialQuery;
 use bevy::prelude::*;
 use big_brain::prelude::*;
 use big_brain_derive::ScorerBuilder;
@@ -17,6 +18,7 @@ pub struct MonkSupportNeedScorer;
 
 pub(super) fn monk_support_need_scorer_system(
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     monks: Query<
         (
             Entity,
@@ -73,6 +75,7 @@ pub(super) fn monk_support_need_scorer_system(
             && !matches!(schedule.activity_at(current_hour), ScheduleActivity::Free)
             && !motion.is_some_and(|motion| motion.goal == NpcMotionGoal::Raid)
             && best_monk_heal_target(
+                &spatial,
                 monk_entity,
                 monk_tf,
                 vision,

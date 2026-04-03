@@ -1,13 +1,18 @@
 //! Экранный HUD: запасы выбранного игрока.
 
 pub mod actor_panel;
+pub mod context_menu;
 pub mod faction_panel;
+pub mod helpers;
 pub mod resource_modal;
+pub mod resources_setup;
 pub mod setup;
 pub mod style;
+pub mod tooltip;
 pub mod trade_modal;
 
-pub use setup::setup_hud;
+pub use resources_setup::{ResourcesBarOptions, build_resources_bar};
+pub use setup::{ActorPanelOptions, build_actor_panel, setup_hud};
 
 use crate::{
     animals::{Animal, AnimalKind},
@@ -105,6 +110,26 @@ pub struct DeveloperMode(pub bool);
 #[derive(Resource, Clone, Copy, Default)]
 pub struct LocalPlayerId(pub u32);
 
+/// Маркер корней UI, созданных для экрана теста UI-kit, чтобы корректно удалить их при выходе.
+#[derive(Component)]
+pub struct UiKitTestOwned;
+
+/// Демо-тип NPC на экране UI-kit (панель «Персонаж»): селект + запрос описания у Python-сервиса.
+#[derive(Resource, Clone, Copy)]
+pub struct UiKitDemoNpcKind(pub crate::npcs::NpcKind);
+
+impl Default for UiKitDemoNpcKind {
+    fn default() -> Self {
+        Self(crate::npcs::NpcKind::Pawn)
+    }
+}
+
+#[derive(Component)]
+pub struct UiKitNpcKindButton(pub crate::npcs::NpcKind);
+
+#[derive(Component)]
+pub struct UiKitNpcKindButtonLabel(pub crate::npcs::NpcKind);
+
 #[derive(Component)]
 pub struct HudResourcesRoot;
 
@@ -189,6 +214,10 @@ pub struct DevModeToggleButton;
 #[derive(Component)]
 pub struct DevModeToggleText;
 
+/// Подпись «Dev Mode» на верхней панели Lunex ([`Text2d`]).
+#[derive(Component)]
+pub struct TopbarDevModeText;
+
 #[derive(Component)]
 pub struct GameTimeText;
 
@@ -254,6 +283,10 @@ pub enum HudResourceKind {
     Stone,
     Gold,
 }
+
+/// Запрос открыть модалку правки склада (топбар Lunex кликает по цифрам).
+#[derive(Message, Clone, Copy)]
+pub struct DevOpenResourceEdit(pub HudResourceKind);
 
 impl HudResourceKind {
     const fn label(self) -> &'static str {
@@ -693,7 +726,7 @@ pub fn animate_hud_gold_icon(
 
 pub fn update_hud_resources(
     local: Res<LocalPlayerId>,
-    stock: Query<(&PlayerId, &Stockpile)>,
+    stock: Query<(&PlayerId, &Stockpile), Changed<Stockpile>>,
     castles: Query<(&PlayerId, &Building, &BuildingLevel), With<Building>>,
     mut text_q: ParamSet<(
         Query<&mut Text, With<HudFoodText>>,
@@ -760,32 +793,50 @@ pub fn handle_dev_mode_toggle(
     mut dev_mode: ResMut<DeveloperMode>,
     q: Query<&Interaction, (Changed<Interaction>, With<DevModeToggleButton>)>,
 ) {
-    let Ok(interaction) = q.single() else {
-        return;
-    };
-    if *interaction == Interaction::Pressed {
+    let mut pressed = false;
+    for interaction in &q {
+        if *interaction == Interaction::Pressed {
+            pressed = true;
+            break;
+        }
+    }
+    if pressed {
         dev_mode.0 = !dev_mode.0;
     }
 }
 
 pub fn update_dev_mode_label(
     dev_mode: Res<DeveloperMode>,
-    mut q: Query<&mut Text, With<DevModeToggleText>>,
+    mut set: ParamSet<(
+        Query<&mut Text, With<DevModeToggleText>>,
+        Query<&mut Text2d, With<TopbarDevModeText>>,
+    )>,
+    mut last_on: Local<Option<bool>>,
 ) {
-    if !dev_mode.is_changed() {
+    if *last_on == Some(dev_mode.0) {
         return;
     }
-    let Ok(mut text) = q.single_mut() else {
-        return;
-    };
-    **text = if dev_mode.0 {
-        "Dev Mode: On".to_string()
+    *last_on = Some(dev_mode.0);
+    let label = if dev_mode.0 {
+        "Dev Mode: On"
     } else {
-        "Dev Mode: Off".to_string()
+        "Dev Mode: Off"
     };
+    for mut text in &mut set.p0() {
+        **text = label.to_string();
+    }
+    for mut t2 in &mut set.p1() {
+        *t2 = Text2d::new(label);
+    }
 }
 
-pub fn update_game_time_text(clock: Res<GameClock>, mut q: Query<&mut Text, With<GameTimeText>>) {
+pub fn update_game_time_text(
+    clock: Res<GameClock>,
+    mut q: Query<&mut Text, With<GameTimeText>>,
+) {
+    if !clock.is_changed() {
+        return;
+    }
     let Ok(mut text) = q.single_mut() else {
         return;
     };

@@ -177,6 +177,7 @@ class DescriptionRequest(BaseModel):
     stats: dict[str, str | int | float | bool] = Field(default_factory=dict)
     relationships: dict[str, str | int | float | bool] = Field(default_factory=dict)
     history_events: list[SubjectHistoryEvent] = Field(default_factory=list, max_length=24)
+    mood: float = Field(default=0.0, ge=-100.0, le=100.0, description="NPC mood: -100 (sad) to 100 (happy)")
     writing_style: Literal["brief", "flavor", "report"] = "flavor"
     max_new_tokens: int = Field(default=180, ge=32, le=512)
 

@@ -353,17 +353,22 @@ pub fn sync_npc_context_menu(
             return;
         };
 
-        // Интеллектуальное позиционирование с проверкой 4 позиций
+        // Интеллектуальное позиционирование: выбираем лучшую позицию из 4 вариантов
+        // чтобы меню не обрезалось за границами окна
         let menu_size = Vec2::new(220.0, 92.0);
         let pos = context_menu.screen_pos;
         let margin = 8.0;
 
-        // Попробуем 4 позиции: bottom-right, top-right, bottom-left, top-left
+        // Попробуем 4 позиции по приоритету:
+        // 1. Bottom-right (стандартная)
+        // 2. Top-right (если нет места внизу)
+        // 3. Bottom-left (если нет места справа)
+        // 4. Top-left (если нет места справа внизу)
         let candidates = [
-            (pos.x + margin, pos.y + margin),              // Bottom-right
-            (pos.x + margin, pos.y - menu_size.y - margin), // Top-right
-            (pos.x - menu_size.x - margin, pos.y + margin),  // Bottom-left
-            (pos.x - menu_size.x - margin, pos.y - menu_size.y - margin), // Top-left
+            (pos.x + margin, pos.y + margin),
+            (pos.x + margin, pos.y - menu_size.y - margin),
+            (pos.x - menu_size.x - margin, pos.y + margin),
+            (pos.x - menu_size.x - margin, pos.y - menu_size.y - margin),
         ];
 
         let (left, top) = candidates

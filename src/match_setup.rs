@@ -6,6 +6,7 @@ use crate::{
         Building, BuildingFootprint, BuildingKind, HouseVariant, spawn_completed_building,
     },
     bushes::Bush,
+    dev_scenario_menu::{ActiveDevScenario, DevScenarioKind},
     factions::{
         Faction, FactionDiplomacy, FactionKind, FactionPower, Player, PlayerId,
         generated_faction_diplomacy,
@@ -199,8 +200,18 @@ fn profile_summary(profile: &GameStartProfile, display_name: String) -> FactionS
     }
 }
 
-pub fn setup_players(mut commands: Commands, balance: Res<GameBalance>, menu: Res<StartMenuState>) {
-    let profiles = game_start_profiles(&balance);
+pub fn setup_players(
+    mut commands: Commands,
+    balance: Res<GameBalance>,
+    menu: Res<StartMenuState>,
+    scenario: Res<ActiveDevScenario>,
+) {
+    let profiles_all = game_start_profiles(&balance);
+    let profiles: &[GameStartProfile] = if scenario.0 == Some(DevScenarioKind::Textures) {
+        &profiles_all[..1]
+    } else {
+        &profiles_all[..]
+    };
     let match_setup = MatchSetup {
         factions: profiles
             .iter()
@@ -390,12 +401,14 @@ pub fn setup_faction_starts(
     map_root: Res<MapRootEntity>,
     tilemap: Res<TileMap>,
     mut occupancy: ResMut<MoverOccupancy>,
+    scenario: Res<ActiveDevScenario>,
     players: Query<(&PlayerId, &Faction), With<Player>>,
     existing_buildings: Query<&BuildingFootprint, With<Building>>,
     trees: Query<(Entity, &Tree)>,
     bushes: Query<(Entity, &Bush)>,
     rocks: Query<(Entity, &Rock)>,
 ) {
+    let textures_no_units = scenario.0 == Some(DevScenarioKind::Textures);
     let mut blocked = std::collections::HashSet::new();
 
     for (slot, profile) in game_start_profiles(&balance).into_iter().enumerate() {
@@ -406,7 +419,6 @@ pub fn setup_faction_starts(
             continue;
         };
         let anchor = faction_anchor_cell(slot, &tilemap);
-        let mut spawn_index = (owner.0 as usize) * 100;
 
         for building in profile.buildings {
             let definition = crate::buildings::building_definition(building.kind);
@@ -440,25 +452,28 @@ pub fn setup_faction_starts(
             );
         }
 
-        for unit in profile.units {
-            for i in 0..unit.count {
-                let desired_cell = anchor + unit.cell_offset + IVec2::new(i as i32, 0);
-                let Some(cell) =
-                    nearest_free_unit_cell(desired_cell, &tilemap, &mut occupancy, &blocked)
-                else {
-                    continue;
-                };
-                let _ = spawn_npc(
-                    &mut commands,
-                    map_root.0,
-                    &balance,
-                    &npc_assets,
-                    unit.kind,
-                    cell,
-                    spawn_index,
-                    *owner,
-                );
-                spawn_index += 1;
+        if !textures_no_units {
+            let mut spawn_index = (owner.0 as usize) * 100;
+            for unit in profile.units {
+                for i in 0..unit.count {
+                    let desired_cell = anchor + unit.cell_offset + IVec2::new(i as i32, 0);
+                    let Some(cell) =
+                        nearest_free_unit_cell(desired_cell, &tilemap, &mut occupancy, &blocked)
+                    else {
+                        continue;
+                    };
+                    let _ = spawn_npc(
+                        &mut commands,
+                        map_root.0,
+                        &balance,
+                        &npc_assets,
+                        unit.kind,
+                        cell,
+                        spawn_index,
+                        *owner,
+                    );
+                    spawn_index += 1;
+                }
             }
         }
 

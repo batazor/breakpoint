@@ -1,6 +1,6 @@
 //! Avian 2D: коллайдеры для боевых попаданий и общие настройки симуляции.
 
-use avian2d::prelude::*;
+use avian2d::{math::Dir, prelude::*};
 use bevy::prelude::*;
 
 use crate::animals::Animal;
@@ -42,5 +42,31 @@ pub fn attach_combat_hitboxes(
     }
     for e in &animals {
         commands.entity(e).insert(combat_hitbox_bundle());
+    }
+}
+
+/// Луч из `origin` к `target` (длина — расстояние до точки). Исключаем только наблюдателя.
+/// Видимость: первое попадание должно быть коллайдером цели (боевой хитбокс здания/NPC/животного).
+pub fn line_of_sight_clear(
+    spatial: &SpatialQuery,
+    origin: Vec2,
+    target: Vec2,
+    viewer: Entity,
+    target_entity: Entity,
+) -> bool {
+    let delta = target - origin;
+    let dist_sq = delta.length_squared();
+    if dist_sq <= 1e-6 {
+        return true;
+    }
+    let dist = delta.length();
+    let dir = delta / dist;
+    let Ok(direction) = Dir::from_xy(dir.x, dir.y) else {
+        return true;
+    };
+    let filter = SpatialQueryFilter::from_excluded_entities([viewer]);
+    match spatial.cast_ray(origin, direction, dist, true, &filter) {
+        None => true,
+        Some(hit) => hit.entity == target_entity,
     }
 }

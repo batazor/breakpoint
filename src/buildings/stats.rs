@@ -60,6 +60,7 @@ pub(crate) fn building_definition(kind: BuildingKind) -> BuildingDefinition {
     match kind {
         BuildingKind::Archery => BuildingDefinition::archery(),
         BuildingKind::Barracks => BuildingDefinition::barracks(),
+        BuildingKind::Bed => BuildingDefinition::bed(),
         BuildingKind::Campfire => BuildingDefinition::campfire(),
         BuildingKind::Castle => BuildingDefinition::castle(),
         BuildingKind::Garden => BuildingDefinition::garden(),
@@ -81,6 +82,7 @@ pub(crate) fn building_image(
     match kind {
         BuildingKind::Archery => assets.archery.clone(),
         BuildingKind::Barracks => assets.barracks.clone(),
+        BuildingKind::Bed => assets.house1.clone(),
         BuildingKind::Campfire => assets.campfire.clone(),
         BuildingKind::Castle => {
             if destroyed {
@@ -130,6 +132,7 @@ pub(crate) fn building_hp_for_level(kind: BuildingKind, level: u8) -> u32 {
     match kind {
         BuildingKind::Archery => ARCHERY_BUILDING_HP,
         BuildingKind::Barracks => BARRACKS_BUILDING_HP,
+        BuildingKind::Bed => 80,
         BuildingKind::Campfire => CAMPFIRE_BUILDING_HP,
         BuildingKind::Castle => CASTLE_BUILDING_HP + level.saturating_sub(1) as u32 * 180,
         BuildingKind::Garden => 120,
@@ -150,6 +153,7 @@ pub(crate) fn building_upgrade_cost(kind: BuildingKind, next_level: u8) -> Build
         BuildingKind::Barracks => barracks_upgrade_cost(next_level),
         BuildingKind::Castle => castle_upgrade_cost(next_level),
         BuildingKind::Campfire
+        | BuildingKind::Bed
         | BuildingKind::Garden
         | BuildingKind::House
         | BuildingKind::Tent
@@ -166,6 +170,7 @@ pub(crate) fn building_upgrade_time_secs(kind: BuildingKind, next_level: u8) -> 
         BuildingKind::Barracks => barracks_upgrade_time_secs(next_level),
         BuildingKind::Castle => castle_upgrade_time_secs(next_level),
         BuildingKind::Campfire
+        | BuildingKind::Bed
         | BuildingKind::Garden
         | BuildingKind::House
         | BuildingKind::Tent

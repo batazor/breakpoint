@@ -1,3 +1,4 @@
+use avian2d::prelude::SpatialQuery;
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     map::MapRootEntity,
     navigation::follow_npc_waypoint_paths,
     npc_ai::{NpcHealTargetPlan, NpcUtilityIntent, NpcUtilityIntentKind},
+    vision::can_see_target,
 };
 
 use super::*;
@@ -281,6 +283,7 @@ struct GatherWorld<'w, 's> {
 fn npc_care_for_animals(
     time: Res<Time>,
     clock: Res<GameClock>,
+    spatial: SpatialQuery,
     mut npcs: Query<
         (
             Entity,
@@ -374,7 +377,15 @@ fn npc_care_for_animals(
                     continue;
                 }
                 let animal_pos = animal_tf.translation.truncate();
-                if !crate::vision::can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
+                if !can_see_target(
+                    &spatial,
+                    npc_pos,
+                    &effective_vision,
+                    npc_look,
+                    animal_pos,
+                    npc_entity,
+                    animal_entity,
+                ) {
                     continue;
                 }
                 let dist_sq = npc_pos.distance_squared(animal_pos);
@@ -420,7 +431,15 @@ fn npc_care_for_animals(
                     continue;
                 }
                 let animal_pos = animal_tf.translation.truncate();
-                if !crate::vision::can_see_point(npc_pos, &effective_vision, npc_look, animal_pos) {
+                if !can_see_target(
+                    &spatial,
+                    npc_pos,
+                    &effective_vision,
+                    npc_look,
+                    animal_pos,
+                    npc_entity,
+                    animal_entity,
+                ) {
                     continue;
                 }
                 let dist_sq = npc_pos.distance_squared(animal_pos);

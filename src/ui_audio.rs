@@ -29,7 +29,11 @@ impl Plugin for UiAudioPlugin {
 fn ui_audio_active_state(state: Res<State<AppState>>) -> bool {
     matches!(
         state.get(),
-        AppState::MainMenu | AppState::NewGameSetup | AppState::Playing
+        AppState::MainMenu
+            | AppState::NewGameSetup
+            | AppState::DevScenarioMenu
+            | AppState::UiKitTest
+            | AppState::Playing
     )
 }
 

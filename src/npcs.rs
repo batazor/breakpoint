@@ -31,7 +31,9 @@ use crate::buildings::{
     Building, BuildingFootprint, BuildingUpgrade, HouseResidence, MonasteryResidence,
 };
 use crate::gatherables::{GoldSource, StoneSource, WoodSource};
-use crate::inventory::{EquippedTool, Inventory, InventoryCollector, ItemKind, spawn_world_item};
+use crate::inventory::{
+    EquippedTool, Inventory, InventoryCollector, ItemKind, ItemStack, spawn_world_item,
+};
 use crate::map::{CELL_SIZE, YSort, cell_center_local, world_pos_to_cell};
 use crate::npc_balance::{NPC_NEED_THRESHOLD_SCALE_MAX, NPC_NEED_THRESHOLD_SCALE_MIN};
 use crate::resources::{
@@ -681,6 +683,25 @@ pub struct NpcMotion {
     pub end: Vec2,
     pub timer: Timer,
     pub goal: NpcMotionGoal,
+}
+
+/// Длительность фазы «броска» при выбрасывании предмета на карту (секунды).
+pub const NPC_WORLD_DROP_THROW_SECS: f32 = 0.48;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NpcWorldItemDropPhase {
+    Walking,
+    Throwing,
+}
+
+/// Игрок перетащил стек из инвентаря на карту: NPC идёт к клетке, играет анимацию, спавнит `WorldItem`.
+#[derive(Component, Debug, Clone)]
+pub struct NpcWorldItemDrop {
+    pub stack: ItemStack,
+    pub drop_cell: IVec2,
+    pub drop_position: Vec2,
+    pub phase: NpcWorldItemDropPhase,
+    pub throw_timer: Option<Timer>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -6,12 +6,16 @@ use crate::ui_assets::UiAssets;
 
 pub fn open_resource_edit_modal(
     dev_mode: Res<DeveloperMode>,
+    mouse: Res<ButtonInput<MouseButton>>,
     local: Res<LocalPlayerId>,
     stock: Query<(&PlayerId, &Stockpile)>,
     mut modal: ResMut<ResourceEditModalState>,
-    q: Query<(&Interaction, &HudResourceButton), Changed<Interaction>>,
+    q: Query<(&Interaction, &HudResourceButton), With<Button>>,
 ) {
     if !dev_mode.0 {
+        return;
+    }
+    if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
     let Some((_, stockpile)) = stock.iter().find(|(id, _)| id.0 == local.0) else {
@@ -30,6 +34,32 @@ pub fn open_resource_edit_modal(
         };
         modal.open = true;
         modal.target = Some(ModalEditTarget::Resource(button.0));
+        modal.draft = current.to_string();
+    }
+}
+
+pub fn consume_dev_open_resource_edit(
+    mut reader: MessageReader<DevOpenResourceEdit>,
+    dev_mode: Res<DeveloperMode>,
+    local: Res<LocalPlayerId>,
+    stock: Query<(&PlayerId, &Stockpile)>,
+    mut modal: ResMut<ResourceEditModalState>,
+) {
+    for DevOpenResourceEdit(kind) in reader.read() {
+        if !dev_mode.0 {
+            continue;
+        }
+        let Some((_, stockpile)) = stock.iter().find(|(id, _)| id.0 == local.0) else {
+            continue;
+        };
+        let current = match kind {
+            HudResourceKind::Food => stockpile.food,
+            HudResourceKind::Wood => stockpile.wood,
+            HudResourceKind::Stone => stockpile.stone,
+            HudResourceKind::Gold => stockpile.gold,
+        };
+        modal.open = true;
+        modal.target = Some(ModalEditTarget::Resource(kind));
         modal.draft = current.to_string();
     }
 }

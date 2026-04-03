@@ -12,6 +12,7 @@ use rand::Rng;
 
 use crate::{
     asset_loading::AppState,
+    dev_scenario_menu::ActiveDevScenario,
     factions::{FactionKind, PlayerId},
     hud::UiPointerBlocker,
     hud::style::section_title,
@@ -62,11 +63,18 @@ const MENU_FACTIONS: [MenuFactionProfile; 3] = [
 
 pub struct NewGameSetupPlugin;
 
+fn clear_active_dev_scenario(mut commands: Commands) {
+    commands.insert_resource(ActiveDevScenario(None));
+}
+
 impl Plugin for NewGameSetupPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GeneratorModalState>()
             .init_resource::<FactionNameFieldFocus>()
-            .add_systems(OnEnter(AppState::NewGameSetup), setup_new_game_screen)
+            .add_systems(
+                OnEnter(AppState::NewGameSetup),
+                (clear_active_dev_scenario, setup_new_game_screen).chain(),
+            )
             .add_systems(OnExit(AppState::NewGameSetup), cleanup_new_game_screen)
             .add_systems(
                 Update,

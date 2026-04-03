@@ -1,3 +1,4 @@
+use avian2d::prelude::SpatialQuery;
 use bevy::prelude::*;
 use game_types::{LookDirection, Vision};
 
@@ -6,6 +7,7 @@ use crate::{
     hud::HudPointerBlock,
     map::{HoveredCell, cell_center_local, world_pos_to_cell},
     npcs::{MapCell, Npc},
+    physics::line_of_sight_clear,
 };
 
 const VISION_ARC_SEGMENTS: usize = 18;
@@ -27,6 +29,22 @@ pub fn can_see_point(origin: Vec2, vision: &Vision, look: &LookDirection, target
     let direction = to_target.normalize_or_zero();
     let half_fov_cos = (vision.fov_deg.to_radians() * 0.5).cos();
     forward.dot(direction) >= half_fov_cos
+}
+
+/// Дальность и FOV как в [`can_see_point`], плюс проверка луча по коллайдерам Avian (стены, здания, другие акторы).
+pub fn can_see_target(
+    spatial: &SpatialQuery,
+    origin: Vec2,
+    vision: &Vision,
+    look: &LookDirection,
+    target: Vec2,
+    viewer: Entity,
+    target_entity: Entity,
+) -> bool {
+    if !can_see_point(origin, vision, look, target) {
+        return false;
+    }
+    line_of_sight_clear(spatial, origin, target, viewer, target_entity)
 }
 
 pub fn clear_invalid_hovered_actor(

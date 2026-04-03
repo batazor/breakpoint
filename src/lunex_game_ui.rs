@@ -7,8 +7,9 @@ use crate::buildings::{
     Building, BuildingLevel, castle_storage_capacity, highest_castle_level_for_owner,
 };
 use crate::hud::{
-    FactionPanelRoot, GamePaused, GameTopbarState, HUD_FOOD_ICON_SIZE, HUD_TEXT_STONE_BUTTON,
-    HudResourcesRoot, LocalPlayerId, LunexTsButtonHover, LunexTsSpeedPreset, LunexUiDisabled,
+    DevOpenResourceEdit, DeveloperMode, FactionPanelRoot, GamePaused, GameTopbarState,
+    HUD_FOOD_ICON_SIZE, HUD_TEXT_STONE_BUTTON, HudResourceKind, HudResourcesRoot, LocalPlayerId,
+    LunexTsButtonHover, LunexTsSpeedPreset, LunexUiDisabled, TopbarDevModeText,
 };
 use crate::map::TileMap;
 use crate::map_procgen::MapGenConfig;
@@ -76,8 +77,8 @@ pub(crate) struct TopbarResourcePrev {
 const TOPBAR_RES_SLOT_STEP: f32 = 118.0;
 /// Отступ слева в px (на широких экранах не «плывём» — фиксированные зоны).
 const TOPBAR_RES_LEFT: f32 = 14.0;
-/// Правый блок: скорость + фракция + меню, закреплён от правого края.
-const TOPBAR_RIGHT_ZONE_WIDTH: f32 = 548.0;
+/// Правый блок: Dev mode + скорость + фракция + меню, закреплён от правого края.
+const TOPBAR_RIGHT_ZONE_WIDTH: f32 = 698.0;
 const TOPBAR_RIGHT_MARGIN: f32 = 12.0;
 const TOPBAR_SPEED_GAP: f32 = 8.0;
 const TOPBAR_CLUSTER_GAP: f32 = 14.0;
@@ -91,6 +92,7 @@ fn spawn_topbar_resource_slot<M: Component>(
     icon_sz: f32,
     res_font: &Handle<Font>,
     marker: M,
+    kind: HudResourceKind,
 ) {
     let text_x_off = icon_sz + 8.0;
     bar.spawn((
@@ -105,8 +107,15 @@ fn spawn_topbar_resource_slot<M: Component>(
             custom_size: Some(Vec2::splat(icon_sz)),
             ..default()
         },
-        Pickable::IGNORE,
-    ));
+        Pickable::default(),
+        OnHoverSetCursor::new(SystemCursorIcon::Pointer),
+    ))
+    .observe({
+        let k = kind;
+        move |_: On<Pointer<Click>>, mut w: MessageWriter<DevOpenResourceEdit>| {
+            w.write(DevOpenResourceEdit(k));
+        }
+    });
     bar.spawn((
         UiLayout::window()
             .pos((Ab(x + text_x_off), Ab(cy)))
@@ -122,14 +131,22 @@ fn spawn_topbar_resource_slot<M: Component>(
         TextColor(HUD_TEXT_STONE_BUTTON),
         marker,
         UiDepth::Add(7.0),
-        Pickable::IGNORE,
-    ));
+        Pickable::default(),
+        OnHoverSetCursor::new(SystemCursorIcon::Pointer),
+    ))
+    .observe({
+        let k = kind;
+        move |_: On<Pointer<Click>>, mut w: MessageWriter<DevOpenResourceEdit>| {
+            w.write(DevOpenResourceEdit(k));
+        }
+    });
 }
 
 pub fn setup_lunex_game_ui(
     mut commands: Commands,
     mut materials: ResMut<Assets<ColorMaterial>>,
     ui_assets: Res<UiAssets>,
+    dev_mode: Res<DeveloperMode>,
     camera_q: Query<Entity, With<UiSourceCamera<0>>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
@@ -185,6 +202,11 @@ pub fn setup_lunex_game_ui(
                     let mono_font = ui_assets.font_mono.clone();
                     let btn_slicer = ui_assets.slicer_button_blue.clone();
                     let btn_idle = ui_assets.ui_button_blue_pressed.clone();
+                    let dev_mode_label = if dev_mode.0 {
+                        "Dev Mode: On"
+                    } else {
+                        "Dev Mode: Off"
+                    };
 
                     // Left: resources (same icons as left HUD ribbon — `hud/setup.rs`)
                     let icon_sz = HUD_FOOD_ICON_SIZE;
@@ -196,6 +218,7 @@ pub fn setup_lunex_game_ui(
                         icon_sz,
                         &res_font,
                         TopbarFoodValue,
+                        HudResourceKind::Food,
                     );
                     spawn_topbar_resource_slot(
                         bar,
@@ -205,6 +228,7 @@ pub fn setup_lunex_game_ui(
                         icon_sz,
                         &res_font,
                         TopbarWoodValue,
+                        HudResourceKind::Wood,
                     );
                     spawn_topbar_resource_slot(
                         bar,
@@ -214,6 +238,7 @@ pub fn setup_lunex_game_ui(
                         icon_sz,
                         &res_font,
                         TopbarStoneValue,
+                        HudResourceKind::Stone,
                     );
                     spawn_topbar_resource_slot(
                         bar,
@@ -223,6 +248,7 @@ pub fn setup_lunex_game_ui(
                         icon_sz,
                         &res_font,
                         TopbarGoldValue,
+                        HudResourceKind::Gold,
                     );
 
                     // Center: time (моноширинный «таймер»)
@@ -266,6 +292,53 @@ pub fn setup_lunex_game_ui(
                             (GameSpeedPreset::VeryFast, "4×"),
                         ];
                         let mut x = TOPBAR_RIGHT_MARGIN;
+                        let dev_idle = btn_idle.clone();
+                        right
+                            .spawn((
+                                Name::new("TopbarDevModeButton"),
+                                LunexTsButtonHover::default(),
+                                UiLayout::window()
+                                    .pos((Ab(x), Ab(topbar_center_y)))
+                                    .anchor(Anchor::CENTER_LEFT)
+                                    .size((Ab(136.0), Ab(action_button_height)))
+                                    .pack(),
+                                UiDepth::Add(1.0),
+                                Sprite {
+                                    image: dev_idle,
+                                    custom_size: Some(Vec2::new(136.0, action_button_height)),
+                                    image_mode: SpriteImageMode::Sliced(btn_slicer.clone()),
+                                    ..default()
+                                },
+                                OnHoverSetCursor::new(SystemCursorIcon::Pointer),
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    UiLayout::window()
+                                        .pos(Rl(50.0))
+                                        .anchor(Anchor::CENTER)
+                                        .pack(),
+                                    UiTextSize::from(Rh(64.0)),
+                                    Text2d::new(dev_mode_label),
+                                    TextFont {
+                                        font: font.clone(),
+                                        font_size: ui_type::DISPLAY_PX,
+                                        ..default()
+                                    },
+                                    UiColor::new(vec![(
+                                        UiBase::id(),
+                                        Color::srgb(0.93, 0.88, 0.78),
+                                    )]),
+                                    TopbarDevModeText,
+                                    Pickable::IGNORE,
+                                ));
+                            })
+                            .observe(lunex_ts_pointer_over)
+                            .observe(lunex_ts_pointer_out)
+                            .observe(lunex_ts_pointer_click_sound)
+                            .observe(|_: On<Pointer<Click>>, mut dm: ResMut<DeveloperMode>| {
+                                dm.0 = !dm.0;
+                            });
+                        x += 136.0 + TOPBAR_CLUSTER_GAP;
                         for (preset, label) in presets {
                             let idle_img = btn_idle.clone();
                             let p = preset;
@@ -918,9 +991,9 @@ pub fn sync_topbar_toggles(
         Query<&mut Visibility, With<SettingsPanel>>,
     )>,
 ) {
-    // Hide old left HUD resources by default once topbar is active.
+    // Keep old left HUD resources visible alongside topbar.
     if let Ok(mut vis) = vis_q.p0().single_mut() {
-        *vis = Visibility::Hidden;
+        *vis = Visibility::Inherited;
     }
 
     if let Ok(mut vis) = vis_q.p1().single_mut() {

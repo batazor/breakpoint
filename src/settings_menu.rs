@@ -28,7 +28,8 @@ pub struct SettingsMenuPlugin;
 
 impl Plugin for SettingsMenuPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<SettingsMenuClick>()
+        app.init_resource::<AiSettings>()
+            .add_message::<SettingsMenuClick>()
             .add_systems(OnEnter(AppState::Settings), setup_settings_menu)
             .add_systems(OnExit(AppState::Settings), cleanup_settings_menu)
             .add_systems(
@@ -38,7 +39,7 @@ impl Plugin for SettingsMenuPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (sync_settings_volume_labels, sync_settings_buttons)
+                (sync_settings_volume_labels, sync_settings_buttons, sync_ai_mode_label)
                     .chain()
                     .run_if(in_state(AppState::Settings)),
             );
@@ -52,6 +53,7 @@ struct SettingsMenuClick(pub SettingsUiAction);
 enum SettingsUiAction {
     Back,
     Nudge { kind: VolumeKind, delta_db: f32 },
+    ToggleAiDescriptionMode,
 }
 
 #[derive(Component)]
@@ -74,6 +76,34 @@ enum VolumeKind {
     MenuMusic,
     GameplayMusic,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AiDescriptionMode {
+    Programmatic,
+    Llm,
+}
+
+impl Default for AiDescriptionMode {
+    fn default() -> Self {
+        Self::Programmatic
+    }
+}
+
+#[derive(Resource, Clone, Copy)]
+pub struct AiSettings {
+    pub description_mode: AiDescriptionMode,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            description_mode: AiDescriptionMode::Programmatic,
+        }
+    }
+}
+
+#[derive(Component)]
+struct AiModeDisplay;
 
 #[derive(Component)]
 struct SettingsButton {
@@ -116,7 +146,7 @@ fn setup_settings_menu(
                 UiLayout::window()
                     .pos((Rl(50.0), Rl(50.0)))
                     .anchor(Anchor::TOP_LEFT)
-                    .size((Vw(42.0), Vh(66.0)))
+                    .size((Vw(42.0), Vh(90.0)))
                     .pack(),
                 UiDepth::Add(1.0),
             ))
@@ -125,7 +155,7 @@ fn setup_settings_menu(
                     UiLayout::window()
                         .pos((Ab(0.0), Ab(0.0)))
                         .anchor(Anchor::TOP_LEFT)
-                        .size((Ab(720.0), Ab(560.0)))
+                        .size((Ab(720.0), Ab(720.0)))
                         .pack(),
                     UiMeshPlane2d,
                     MeshMaterial2d(border_mat.clone()),
@@ -135,7 +165,7 @@ fn setup_settings_menu(
                     UiLayout::window()
                         .pos((Ab(2.0), Ab(2.0)))
                         .anchor(Anchor::TOP_LEFT)
-                        .size((Ab(716.0), Ab(556.0)))
+                        .size((Ab(716.0), Ab(716.0)))
                         .pack(),
                     UiMeshPlane2d,
                     MeshMaterial2d(panel_mat.clone()),
@@ -216,6 +246,16 @@ fn setup_settings_menu(
                     462.0,
                 );
 
+                panel.spawn(section_title_lunex(&font, "AI", Ab((30.0, 538.0))));
+                spawn_ai_mode_row(
+                    panel,
+                    &font,
+                    &row_mat,
+                    &btn_slicer,
+                    &btn_idle,
+                    576.0,
+                );
+
                 spawn_primary_button(
                     panel,
                     &font,
@@ -223,7 +263,7 @@ fn setup_settings_menu(
                     &btn_idle,
                     "Back",
                     SettingsUiAction::Back,
-                    Vec2::new(30.0, 494.0),
+                    Vec2::new(30.0, 658.0),
                     Vec2::new(220.0, 52.0),
                 );
             });
@@ -403,6 +443,79 @@ fn spawn_volume_row(
         });
 }
 
+fn spawn_ai_mode_row(
+    parent: &mut ChildSpawnerCommands<'_>,
+    font: &Handle<Font>,
+    row_mat: &Handle<ColorMaterial>,
+    btn_slicer: &TextureSlicer,
+    btn_idle: &Handle<Image>,
+    top: f32,
+) {
+    parent
+        .spawn((
+            UiLayout::window()
+                .pos((Ab(30.0), Ab(top)))
+                .anchor(Anchor::TOP_LEFT)
+                .size((Ab(640.0), Ab(62.0)))
+                .pack(),
+            UiDepth::Add(2.0),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(0.0), Ab(0.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .size((Ab(640.0), Ab(62.0)))
+                    .pack(),
+                UiMeshPlane2d,
+                MeshMaterial2d(row_mat.clone()),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                UiLayout::window()
+                    .pos((Ab(18.0), Ab(18.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .pack(),
+                UiTextSize::from(Ab(16.0)),
+                Text2d::new("Description generation"),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 16.0,
+                    ..default()
+                },
+                TextColor(ACCENT),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                AiModeDisplay,
+                UiLayout::window()
+                    .pos((Ab(350.0), Ab(18.0)))
+                    .anchor(Anchor::TOP_LEFT)
+                    .pack(),
+                UiTextSize::from(Ab(17.0)),
+                Text2d::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 17.0,
+                    ..default()
+                },
+                TextColor(TEXT_BODY),
+                Pickable::IGNORE,
+            ));
+
+            spawn_primary_button(
+                row,
+                font,
+                btn_slicer,
+                btn_idle,
+                "Toggle",
+                SettingsUiAction::ToggleAiDescriptionMode,
+                Vec2::new(510.0, 10.0),
+                Vec2::new(110.0, 46.0),
+            );
+        });
+}
+
 fn spawn_primary_button(
     parent: &mut ChildSpawnerCommands<'_>,
     font: &Handle<Font>,
@@ -478,6 +591,7 @@ fn process_settings_clicks(
     audio: Res<Audio>,
     sounds: Res<UiAudioAssets>,
     mut balance: ResMut<game_types::GameBalance>,
+    mut ai_settings: ResMut<AiSettings>,
 ) {
     for SettingsMenuClick(action) in clicks.read() {
         match *action {
@@ -496,6 +610,13 @@ fn process_settings_clicks(
                             (music.gameplay_volume_db + delta_db).clamp(VOL_DB_MIN, VOL_DB_MAX);
                     }
                 }
+                audio.play(sounds.click.clone()).with_volume(-14.0);
+            }
+            SettingsUiAction::ToggleAiDescriptionMode => {
+                ai_settings.description_mode = match ai_settings.description_mode {
+                    AiDescriptionMode::Programmatic => AiDescriptionMode::Llm,
+                    AiDescriptionMode::Llm => AiDescriptionMode::Programmatic,
+                };
                 audio.play(sounds.click.clone()).with_volume(-14.0);
             }
         }
@@ -530,6 +651,19 @@ fn sync_settings_buttons(
         } else {
             ui.ui_button_blue_pressed.clone()
         };
+    }
+}
+
+fn sync_ai_mode_label(
+    ai_settings: Res<AiSettings>,
+    mut q: Query<&mut Text2d, With<AiModeDisplay>>,
+) {
+    for mut text in &mut q {
+        let mode_text = match ai_settings.description_mode {
+            AiDescriptionMode::Programmatic => "Programmatic",
+            AiDescriptionMode::Llm => "LLM",
+        };
+        *text = Text2d::new(mode_text);
     }
 }
 

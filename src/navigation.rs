@@ -13,13 +13,14 @@ use crate::{
     farming::{NpcFarmingTask, NpcFarmingTaskKind},
     gold::{GoldMine, GoldNode},
     hud::{DeveloperMode, HudPointerBlock, LocalPlayerId, NpcContextMenuState, SelectedActor},
-    inventory::{Inventory, ItemKind, ItemStack, WorldItem},
+    inventory::{spawn_world_item, Inventory, ItemKind, ItemStack, WorldItem},
     map::{MapRootEntity, TileKind, TileMap, cell_center_local, world_pos_to_cell},
     npc_ai::{NpcCombatNavPlan, NpcUtilityIntent, NpcUtilityIntentKind},
     npc_balance::{HUNGER_SEEK_THRESHOLD, MOOD_BREAK_THRESHOLD, MOOD_SOCIAL_THRESHOLD},
     npcs::{
         CanSwim, Hunger, MapCell, Npc, NpcKind, NpcMood, NpcMotion, NpcMotionGoal, NpcNeedTuning,
-        ResidentOf, ScheduleActivity, Sleep, WorkSchedule,
+        NpcWorldItemDrop, NpcWorldItemDropPhase, NPC_WORLD_DROP_THROW_SECS, ResidentOf,
+        ScheduleActivity, Sleep, WorkSchedule,
     },
     resources::{
         FactionDiplomacy, FactionDiplomacyStatus, FactionPower, Player, PlayerId, Stockpile,
@@ -249,6 +250,10 @@ pub fn issue_manual_move_order(
     occupancy: Res<MoverOccupancy>,
     ui_blockers: Query<&Interaction, With<crate::hud::UiPointerBlocker>>,
     cats: Query<(), With<crate::cats::Cat>>,
+    mut inv_and_drop: ParamSet<(
+        Query<&mut Inventory, With<Npc>>,
+        Query<&NpcWorldItemDrop, With<Npc>>,
+    )>,
     npcs: Query<(Entity, &PlayerId, &MapCell, Option<&CanSwim>), With<Npc>>,
 ) {
     let ui_blocks_click = ui_blockers
@@ -276,6 +281,26 @@ pub fn issue_manual_move_order(
     if owner.0 != local_player.0 && !dev_mode.0 {
         return;
     }
+
+    let refund_stack = inv_and_drop
+        .p1()
+        .get(entity)
+        .ok()
+        .map(|d| d.stack);
+    if let Some(stack) = refund_stack {
+        if let Ok(mut inv) = inv_and_drop.p0().get_mut(entity) {
+            let _ = inv.add_item(stack.kind, stack.amount);
+        }
+        commands
+            .entity(entity)
+            .remove::<NpcWorldItemDrop>()
+            .remove::<ManualMoveOrder>()
+            .remove::<NpcNavTarget>()
+            .remove::<NpcWaypointPath>()
+            .remove::<Pathfind>()
+            .remove::<NextPos>();
+    }
+
     if target_cell == map_cell.0 {
         commands
             .entity(entity)
@@ -1793,4 +1818,73 @@ pub(crate) fn nearest_footprint_cell(footprint: &BuildingFootprint, from: IVec2)
             delta.x.abs() + delta.y.abs()
         })
         .unwrap_or(from)
+}
+
+/// Доходим до клетки, проигрываем фазу броска, спавним предмет на земле.
+pub fn advance_npc_world_item_drop(
+    mut commands: Commands,
+    time: Res<Time>,
+    map_root: Res<MapRootEntity>,
+    mut q: Query<
+        (
+            Entity,
+            &MapCell,
+            &mut NpcWorldItemDrop,
+            Option<&ManualMoveOrder>,
+            Option<&NpcWaypointPath>,
+            Option<&Pathfind>,
+            Option<&NextPos>,
+            Option<&NpcMotion>,
+        ),
+        With<Npc>,
+    >,
+) {
+    for (entity, cell, mut drop, manual, wp, pf, np, motion) in &mut q {
+        match drop.phase {
+            NpcWorldItemDropPhase::Walking => {
+                if cell.0 == drop.drop_cell
+                    && manual.is_none()
+                    && wp.is_none()
+                    && pf.is_none()
+                    && np.is_none()
+                    && motion.is_none()
+                {
+                    drop.phase = NpcWorldItemDropPhase::Throwing;
+                    drop.throw_timer = Some(Timer::from_seconds(
+                        NPC_WORLD_DROP_THROW_SECS,
+                        TimerMode::Once,
+                    ));
+                    commands
+                        .entity(entity)
+                        .remove::<ManualMoveOrder>()
+                        .remove::<NpcNavTarget>()
+                        .remove::<NpcWaypointPath>()
+                        .remove::<Pathfind>()
+                        .remove::<NextPos>();
+                }
+            }
+            NpcWorldItemDropPhase::Throwing => {
+                let Some(timer) = drop.throw_timer.as_mut() else {
+                    drop.throw_timer = Some(Timer::from_seconds(
+                        NPC_WORLD_DROP_THROW_SECS,
+                        TimerMode::Once,
+                    ));
+                    continue;
+                };
+                timer.tick(time.delta());
+                if timer.just_finished() {
+                    let stack = drop.stack;
+                    let pos = drop.drop_position;
+                    spawn_world_item(
+                        &mut commands,
+                        map_root.0,
+                        stack.kind,
+                        stack.amount,
+                        Vec3::new(pos.x, pos.y, 0.0),
+                    );
+                    commands.entity(entity).remove::<NpcWorldItemDrop>();
+                }
+            }
+        }
+    }
 }

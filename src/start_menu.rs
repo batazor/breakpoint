@@ -5,6 +5,7 @@ use bevy_vello::prelude::{VelloLottie2d, VelloView};
 
 use crate::{
     asset_loading::AppState,
+    dev_scenario_menu::ActiveDevScenario,
     factions::PlayerId,
     hud::{
         FactionPanelState, FactionPanelTab, LocalPlayerId, LunexTsButtonHover, LunexUiDisabled,
@@ -72,6 +73,7 @@ enum StartMenuAction {
     NewGame,
     Continue,
     Settings,
+    DevMode,
     Exit,
 }
 
@@ -300,7 +302,7 @@ fn setup_start_menu(
             ))
             .with_children(|col| {
                 let panel_w = 500.0_f32;
-                let panel_h = 420.0_f32;
+                let panel_h = 480.0_f32;
                 col.spawn((
                     UiLayout::window()
                         .pos((Ab(0.0), Ab(0.0)))
@@ -384,12 +386,13 @@ fn setup_start_menu(
                 spawn_btn(col, StartMenuAction::NewGame, "New Game", 0);
                 spawn_btn(col, StartMenuAction::Continue, "Continue", 1);
                 spawn_btn(col, StartMenuAction::Settings, "Settings", 2);
-                spawn_btn(col, StartMenuAction::Exit, "Exit", 3);
+                spawn_btn(col, StartMenuAction::DevMode, "Dev mode", 3);
+                spawn_btn(col, StartMenuAction::Exit, "Exit", 4);
 
                 col.spawn((
                     StartMenuContinueHint,
                     UiLayout::window()
-                        .pos((Ab(pad), Ab(y(4) + 16.0)))
+                        .pos((Ab(pad), Ab(y(5) + 16.0)))
                         .anchor(Anchor::TOP_LEFT)
                         .size((Ab(btn_w), Ab(56.0)))
                         .pack(),
@@ -432,6 +435,7 @@ fn process_start_menu_clicks(
                     Ok(save) => {
                         commands.insert_resource(crate::save_game::PendingSavePayload(Some(save)));
                         commands.insert_resource(crate::save_game::PlayingFromSave(true));
+                        commands.insert_resource(ActiveDevScenario(None));
                         next_state.set(AppState::Playing);
                     }
                     Err(_) => {
@@ -445,6 +449,10 @@ fn process_start_menu_clicks(
             StartMenuAction::Settings => {
                 audio.play(sounds.close.clone()).with_volume(-12.0);
                 next_state.set(AppState::Settings);
+            }
+            StartMenuAction::DevMode => {
+                audio.play(sounds.click.clone()).with_volume(-10.0);
+                next_state.set(AppState::DevScenarioMenu);
             }
             StartMenuAction::Exit => {
                 app_exit.write(AppExit::Success);
@@ -512,6 +520,7 @@ fn sync_start_menu_buttons(
                         StartMenuAction::NewGame => "New Game",
                         StartMenuAction::Continue => "Continue",
                         StartMenuAction::Settings => "Settings",
+                        StartMenuAction::DevMode => "Dev mode",
                         StartMenuAction::Exit => "Exit",
                     };
                     if text.0 != label {

@@ -413,7 +413,33 @@ pub fn sync_quest_ui(
     scenario: Res<ActiveDevScenario>,
     quest_dev: Res<QuestDemoDevMode>,
     players: Query<(&PlayerId, &Stockpile), With<Player>>,
-    mut journal_list: Query<&mut Text, With<QuestJournalListText>>,
+    mut text_ps: ParamSet<(
+        Query<&mut Text, With<QuestJournalListText>>,
+        Query<
+            &mut Text,
+            (
+                With<QuestPanelTitle>,
+                Without<QuestPanelBody>,
+                Without<QuestSuggestionText>,
+            ),
+        >,
+        Query<
+            &mut Text,
+            (
+                With<QuestPanelBody>,
+                Without<QuestPanelTitle>,
+                Without<QuestSuggestionText>,
+            ),
+        >,
+        Query<
+            &mut Text,
+            (
+                With<QuestSuggestionText>,
+                Without<QuestPanelTitle>,
+                Without<QuestPanelBody>,
+            ),
+        >,
+    )>,
     mut vis_ps: ParamSet<(
         Query<&mut Visibility, With<QuestOfferPanel>>,
         Query<&mut Visibility, With<QuestDevButtonRow>>,
@@ -422,47 +448,23 @@ pub fn sync_quest_ui(
             (With<Button>, With<QuestOfferActionButton>),
         >,
     )>,
-    mut title_q: Query<
-        &mut Text,
-        (
-            With<QuestPanelTitle>,
-            Without<QuestPanelBody>,
-            Without<QuestSuggestionText>,
-        ),
-    >,
-    mut body_q: Query<
-        &mut Text,
-        (
-            With<QuestPanelBody>,
-            Without<QuestPanelTitle>,
-            Without<QuestSuggestionText>,
-        ),
-    >,
-    mut suggestion_q: Query<
-        &mut Text,
-        (
-            With<QuestSuggestionText>,
-            Without<QuestPanelTitle>,
-            Without<QuestPanelBody>,
-        ),
-    >,
 ) {
     let quests_demo = scenario.0 == Some(DevScenarioKind::Quests);
     let dev_complete_on = quests_demo && quest_dev.0;
 
-    if let Ok(mut list) = journal_list.single_mut() {
-        *list = Text::new(quest_helpers::format_quest_journal_list(&journal));
+    {
+        let mut q = text_ps.p0();
+        if let Ok(mut list) = q.single_mut() {
+            *list = Text::new(quest_helpers::format_quest_journal_list(&journal));
+        }
     }
 
-    let Ok(mut title) = title_q.single_mut() else {
+    if text_ps.p1().single_mut().is_err()
+        || text_ps.p2().single_mut().is_err()
+        || text_ps.p3().single_mut().is_err()
+    {
         return;
-    };
-    let Ok(mut body) = body_q.single_mut() else {
-        return;
-    };
-    let Ok(mut suggestion) = suggestion_q.single_mut() else {
-        return;
-    };
+    }
 
     if let Some(quest) = journal.offered.as_ref() {
         {
@@ -483,13 +485,31 @@ pub fn sync_quest_ui(
             let mut q = vis_ps.p2();
             apply_quest_offer_button_visibility(QuestOfferButtonsVis::Offered, &mut q);
         }
-        *title = Text::new(format!("Предложение: {}", quest.title));
-        *body = Text::new(format!(
-            "{}\n\nНаграда: {}",
-            quest.description,
-            quest_helpers::reward_summary(quest.reward)
-        ));
-        *suggestion = Text::new(quest_helpers::quest_suggestion_text(quest, &players, &balance));
+        {
+            let mut q = text_ps.p1();
+            let Ok(mut title) = q.single_mut() else {
+                return;
+            };
+            *title = Text::new(format!("Предложение: {}", quest.title));
+        }
+        {
+            let mut q = text_ps.p2();
+            let Ok(mut body) = q.single_mut() else {
+                return;
+            };
+            *body = Text::new(format!(
+                "{}\n\nНаграда: {}",
+                quest.description,
+                quest_helpers::reward_summary(quest.reward)
+            ));
+        }
+        {
+            let mut q = text_ps.p3();
+            let Ok(mut suggestion) = q.single_mut() else {
+                return;
+            };
+            *suggestion = Text::new(quest_helpers::quest_suggestion_text(quest, &players, &balance));
+        }
         return;
     }
 
@@ -504,9 +524,24 @@ pub fn sync_quest_ui(
         let mut q = vis_ps.p2();
         apply_quest_offer_button_visibility(QuestOfferButtonsVis::AllHidden, &mut q);
     }
-    *title = Text::new("");
-    *body = Text::new("");
-    *suggestion = Text::new("");
+    {
+        let mut q = text_ps.p1();
+        if let Ok(mut title) = q.single_mut() {
+            *title = Text::new("");
+        }
+    }
+    {
+        let mut q = text_ps.p2();
+        if let Ok(mut body) = q.single_mut() {
+            *body = Text::new("");
+        }
+    }
+    {
+        let mut q = text_ps.p3();
+        if let Ok(mut suggestion) = q.single_mut() {
+            *suggestion = Text::new("");
+        }
+    }
 
     if !journal.active.is_empty() {
         let mut q = vis_ps.p1();

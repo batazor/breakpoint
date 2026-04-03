@@ -34,7 +34,7 @@ use crate::{
         UiKitNpcKindButtonLabel, UiKitTestOwned, UiPointerBlocker, build_actor_panel, build_resources_bar,
         helpers::{spawn_labeled_ribbon_row, RibbonLabelStyle},
     },
-    npcs::{NpcAssets, NpcKind},
+    npcs::{NpcAssets, NpcKind, setup_npc_assets},
     ui_assets::UiAssets,
     ui_audio::UiAudioAssets,
     ui_kit_card_pick::{
@@ -130,6 +130,7 @@ impl Plugin for UiKitTestPlugin {
         app.add_systems(
             OnEnter(AppState::UiKitTest),
             (
+                setup_npc_assets,
                 setup_ui_kit_test_screen,
                 sync_ui_kit_section_visibility,
                 sync_ui_kit_selector_highlight,
